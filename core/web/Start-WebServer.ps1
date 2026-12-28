@@ -1,0 +1,278 @@
+<#
+.SYNOPSIS
+  The Flight Deck pages. launch-FlightDeck.ps1 starts this script. Do not run it yourself.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][int]$Port,
+    [Parameter(Mandatory)][string]$Key,
+    [Parameter(Mandatory)][hashtable]$Session,
+    [Parameter(Mandatory)][hashtable]$Config,
+    [AllowNull()]$PublishedHash,
+    [Parameter(Mandatory)]$CoreCheck,
+    [switch]$NoBrowser
+)
+
+$public = Join-Path $PSScriptRoot 'public'
+
+Start-PodeServer -Threads 4 -ScriptBlock {
+    # Listens on this PC only.
+    Add-PodeEndpoint -Address localhost -Port $Port -Protocol Http
+    New-PodeLogTerminalMethod | Enable-PodeErrorLogging
+    Set-PodeState -Name 'session' -Value $Session | Out-Null
+    Set-PodeState -Name 'config' -Value ([hashtable]::Synchronized($Config)) | Out-Null
+    Set-PodeState -Name 'published' -Value ([hashtable]::Synchronized(@{ Rows = $PublishedHash; Core = $CoreCheck })) | Out-Null
+
+    # Open the browser only once the server is ready to answer.
+    if (!$NoBrowser) { Register-PodeEvent -Type Running -Name 'OpenBrowser' -ArgumentList "http://localhost:$Port/?key=$Key" -ScriptBlock { param($Url) Start-Process $Url } }
+    Register-PodeEvent -Type Terminate -Name 'CloseSession' -ScriptBlock { Close-TenantSession -Session (Get-PodeState -Name 'session') }
+    Add-PodeTimer -Name 'WatchSession' -Interval 1 -ScriptBlock { Update-TenantSession -Session (Get-PodeState -Name 'session') -IdleMinutes (Get-PodeState -Name 'config').IdleMinutes }
+
+    Add-PodeMiddleware -Name 'LaunchKey' -ArgumentList $Key, $Port -ScriptBlock {
+        param($Key, $Port)
+        if ($WebEvent.Request.Host -notin "localhost:$Port", "127.0.0.1:$Port") { Set-PodeResponseStatus -Code 403; return $false }
+        if ($WebEvent.Query['key'] -ceq $Key) {
+            Set-PodeHeader -Name 'Set-Cookie' -Value "flightdeck=$Key; Path=/; HttpOnly; SameSite=Strict"
+            Move-PodeResponseUrl -Url '/'
+            return $false
+        }
+        if ((Get-PodeCookie -Name 'flightdeck').Value -cne $Key) { Set-PodeResponseStatus -Code 403; return $false }
+        # Another program on this PC can also have a localhost address, and browsers treat it as the same site. Refuse its requests.
+        $origin = Get-PodeHeader -Name 'Origin'
+        if ($WebEvent.Method -ne 'get' -and $origin -notin "http://localhost:$Port", "http://127.0.0.1:$Port") { Set-PodeResponseStatus -Code 403; return $false }
+        return $true
+    }
+
+    Initialize-PodeWebTemplates -Title 'PowerShell Flight Deck' -Theme Custom -NoPageFilter -FavIcon '/flightdeck/logo.svg' -Security Default
+    Add-PodeWebCustomTheme -Name 'FlightDeck' -Base light -ColourScheme light -CodeTheme light -FontFamily 'Segoe UI', 'sans-serif' `
+        -BackgroundColourConfig (New-PodeWebBackgroundColourConfig -Page '#ffffff' -Primary '#ffffff' -Secondary '#f2f4f7' -Tertiary '#f2f4f7') `
+        -BorderColourConfig (New-PodeWebBorderColourConfig -Primary '#c9d0d7' -Secondary '#596d90' -Tertiary '#dce1e6') `
+        -TextColourConfig (New-PodeWebTextColourConfig -Primary '#1f2733' -Secondary '#4d5963' -Tertiary '#1f2733' -Link '#596d90' -HoverPrimary '#3f4f6d' -HoverSecondary '#ffffff') `
+        -NavColourConfig (New-PodeWebNavColourConfig -Background '#596d90' -Border '#596d90' -Text '#ffffff' -HoverText '#ffffff')
+    Add-PodeStaticRoute -Path '/flightdeck' -Source $public
+    Import-PodeWebStylesheet -Url '/flightdeck/flightdeck.css'
+    Import-PodeWebJavaScript -Url '/flightdeck/flightdeck.js'
+
+    # A report opens in its own tab. The sandbox stops a script inside it from reaching Flight Deck or the internet.
+    Add-PodeRoute -Method Get -Path '/report' -ScriptBlock {
+        $run = Get-FlightDeckRunById -Id $WebEvent.Query['value']
+        $ReportPath = $run ? (Join-Path $run.Path 'report.html') : ''
+        if (!$ReportPath -or !(Test-Path $ReportPath)) { Set-PodeResponseStatus -Code 404; return }
+        Set-PodeHeader -Name 'Content-Security-Policy' -Value "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"
+        Write-PodeHtmlResponse -Value (Read-SharedFile $ReportPath)
+    }
+    Add-PodeRoute -Method Get -Path '/menu' -ArgumentList $Port -ScriptBlock {
+        param($Port)
+        Write-PodeJsonResponse -Value @{ version = (Get-PodeState -Name 'config').Version; address = "localhost:$Port" }
+    }
+
+    New-PodeWebPageGroup -Name 'Modules' -Icon 'view-module'
+
+    # Home
+    Add-PodeWebPage -Name 'Home' -Path '/' -HomePage -Icon 'home' -NoTitle -NoBreadcrumb -ScriptBlock {
+        Invoke-PageContent {
+            $coreCheck = (Get-SharedItem 'published').Core
+            if ($coreCheck.Status -eq 'Changed') {
+                $files = $coreCheck.Files -join ', '
+                New-PodeWebRaw -Value "<div class='fd-note fd-changed'><strong>Flight Deck's own files have been changed.</strong> They differ from the version published on GitHub. Continue only if you know who changed them and why.<br>$(ConvertTo-SafeHtml $files)</div>"
+            }
+            $decks = @(Get-FlightDeck)
+            foreach ($warning in $decks.Warning | Where-Object { $_ }) { New-PodeWebRaw -Value "<div class='fd-note fd-update'>$(ConvertTo-SafeHtml $warning)</div>" }
+            $unreadable = @(Get-UnreadableRun)
+            if ($unreadable) {
+                New-PodeWebRaw -Value "<div class='fd-note fd-update'>$($unreadable.Count -eq 1 ? '1 run is' : "$($unreadable.Count) runs are") not shown, because run.json is empty or cannot be read: $(ConvertTo-SafeHtml ($unreadable[0..2] -join ', '))$($unreadable.Count -gt 3 ? ' and more' : '').</div>"
+            }
+            New-PodeWebHeader -Size 1 -Value 'Choose a flight deck'
+            New-PodeWebGrid -Id 'decks' -Width 4 -Cells @(
+                foreach ($deck in $decks) {
+                    New-PodeWebCell -Content @(
+                        New-PodeWebContainer -Id "deck-$($deck.Id -replace '\W', '-')" -NoBackground -Content @(
+                            New-PodeWebLink -Value (ConvertTo-SafeHtml $deck.Title) -Url "/deck/$([uri]::EscapeDataString($deck.Id))" | Add-PodeWebClass -Value 'stretched-link'
+                            New-PodeWebParagraph -Value (ConvertTo-SafeHtml $deck.Description)
+                            New-PodeWebText -Value "$($deck.Count) module$($deck.Count -eq 1 ? '' : 's')" -Style Bold
+                        )
+                    )
+                }
+            )
+            New-PodeWebRaw -Value "<h2 class='fd-h2'>Recent runs</h2><p class='fd-soft'>Read from the run.json files in the outputs folder.</p>"
+            New-PodeWebTable -Name 'Recent runs' -Id 'recent-runs' -Paginate -PageSize 10 -Sort -Filter -NoExport -NoRefresh -Columns @(
+                Initialize-PodeWebTableColumn -Key 'Script'
+                Initialize-PodeWebTableColumn -Key 'Tenant'
+                Initialize-PodeWebTableColumn -Key 'Result'
+                Initialize-PodeWebTableColumn -Key 'When'
+            ) -ScriptBlock {
+                $request = $WebEvent.Data
+                $page = Get-FlightDeckRunPage -Filter $request.Filter -SortColumn "$($request.SortColumn)" -SortDirection $request.SortDirection -PageIndex $request.PageIndex -PageSize $request.PageSize -ActiveRunId (Get-ActiveRunId)
+                $rows = @(foreach ($run in $page.Items) {
+                        [ordered]@{
+                            Script = New-PodeWebLink -Value (ConvertTo-SafeHtml $run.Module) -Url (Get-RunUrl $run.Id)
+                            Tenant = ConvertTo-SafeHtml $run.Tenant
+                            Result = New-ResultBadge $run.Result
+                            When   = $run.When
+                        }
+                    })
+                if ($rows) {
+                    $rows | Update-PodeWebTable -Id 'recent-runs' -PageIndex $page.PageIndex -TotalItemCount $page.Total
+                    Update-PodeWebText -Id 'run-count' -Value "Showing $($page.First) to $($page.First + $rows.Count - 1) of $($page.Total) runs"
+                }
+                else {
+                    Clear-PodeWebTable -Id 'recent-runs'
+                    Update-PodeWebText -Id 'run-count' -Value ($request.Filter ? 'No runs match that search.' : 'No runs yet.')
+                }
+            }
+            New-PodeWebText -Id 'run-count' -Value ' '
+        }
+    }
+
+    # One page for each deck folder, nested under Modules
+    $index = 0
+    foreach ($deck in Get-FlightDeck) {
+        Add-PodeWebPage -Name "deck-$($deck.Id -replace '\W', '-')" -DisplayName "$($deck.Title) ($($deck.Count))" -NoTitle -Path "/deck/$($deck.Id)" -Group 'Modules' -Icon $deck.Icon -Index ($index++) -NoBreadcrumb -ArgumentList $deck.Id -ScriptBlock {
+            param($DeckId)
+            Invoke-PageContent {
+                $deck = Get-FlightDeck | Where-Object Id -EQ $DeckId
+                if (!$deck) { return New-PodeWebAlert -Type Warning -Value 'This deck folder was removed. Restart Flight Deck to update the menu.' }
+                New-PodeWebRaw -Value "<h1 class='fd-h1'>$(ConvertTo-SafeHtml $deck.Title)</h1><p class='fd-soft'>$(ConvertTo-SafeHtml $deck.Readme)</p>"
+                if (!$deck.Count) { return New-PodeWebRaw -Value "<p class='fd-note fd-unlisted'>This deck has no modules yet.</p>" }
+                New-PodeWebTable -Name 'Modules' -Id "modules-$($DeckId -replace '\W', '-')" -NoExport -NoRefresh -SimpleFilter -ArgumentList $DeckId -ScriptBlock {
+                    param($DeckId)
+                    foreach ($module in Get-FlightDeckModule -Deck $DeckId) {
+                        [ordered]@{
+                            Module = @((New-PodeWebLink -Value (ConvertTo-SafeHtml $module.Title) -Url "/module?value=$($module.Name)"), $(if ($module.Draft) { New-PodeWebBadge -Value 'Draft' -Colour Cyan }), (New-PodeWebParagraph -Value (ConvertTo-SafeHtml $module.Description))) | Where-Object { $_ }
+                            Mode   = $module.Mode -eq 'Update' ? 'Can make changes' : 'Report only'
+                            Check  = $module.Problem ? (New-PodeWebBadge -Value 'Config problem' -Colour Red) : (New-CheckBadge (Get-ModuleCheck $module).Status)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    # Module page
+    Add-PodeWebPage -Name 'Module' -Path '/module' -Hide -NoTitle -NoBreadcrumb -NoBackArrow -ScriptBlock {
+        Invoke-PageContent {
+            $module = Get-FlightDeckModule -Name "$($WebEvent.Query['value'] -replace '[^A-Za-z0-9_-]')" | Select-Object -First 1
+            if (!$module) { return New-PodeWebAlert -Type Warning -Value 'That module was not found.' }
+            $deck = Get-FlightDeck | Where-Object Id -EQ $module.Deck
+            New-PodeWebRaw -Value "<a class='fd-back' href='/deck/$([uri]::EscapeDataString($module.Deck))'>Back to $(ConvertTo-SafeHtml $deck.Title)</a><h1 class='fd-h1'>$(ConvertTo-SafeHtml $module.Title)</h1><p class='fd-lead'>$((ConvertTo-SafeHtml $module.Details) -replace '\r?\n', '<br>')</p>"
+            if ($module.Draft) { New-PodeWebRaw -Value "<div class='fd-note fd-update'><strong>Draft.</strong> This module is not finished. Do not rely on its results. Its permissions are not requested at sign-in.$(if ($module.ToDo) { " Still to do:<ul>$(-join ($module.ToDo | ForEach-Object { "<li>$(ConvertTo-SafeHtml $_)</li>" }))</ul>" })</div>" }
+            if ($module.Problem) { return New-PodeWebRaw -Value "<div class='fd-note fd-changed'><strong>This module cannot run.</strong> $(ConvertTo-SafeHtml $module.Problem)</div>" }
+
+            $check = Get-ModuleCheck $module
+            $notes = @{
+                Verified    = 'All files match the published versions on GitHub.'
+                Changed     = 'This script differs from the published version. Read it before you run it.'
+                Unlisted    = "This script is not in the published list. It may be your own or a colleague's."
+                Unavailable = (Get-SharedItem 'config').HashFileUrl ? 'The published list on GitHub could not be reached, so the files were not compared.' : 'Flight Deck is not published on GitHub yet, so there is no list to compare the files with. Read the script before you run it.'
+            }
+            New-PodeWebRaw -Value "<div class='fd-note fd-$($check.Status.ToLowerInvariant())'><strong>$(Get-CheckLabel $check.Status).</strong> $(ConvertTo-SafeHtml $notes[$check.Status])</div>"
+
+            $facts = [ordered]@{ Version = $module.Version; Mode = $module.Mode -eq 'Update' ? 'Can make changes, after you confirm' : 'Report only'; 'Read access' = $module.ReadPermissions -join ', ' }
+            if ($module.UpdatePermissions) { $facts['Update access'] = $module.UpdatePermissions -join ', ' }
+            $facts['Script'] = Split-Path $module.Script -Leaf
+            New-PodeWebGrid -Id 'module-grid' -Cells @(
+                New-PodeWebCell -Width '6' -Content @(
+                    New-PodeWebForm -Name 'Run' -Id "run-form-$($module.Name)" -SubmitText 'Run report' -ArgumentList $module.Name -Content @(
+                        foreach ($parameter in $module.Parameters) {
+                            if ($parameter.Type -eq 'Switch') { New-PodeWebCheckbox -Name $parameter.Name -DisplayName $parameter.Label -Selected:([bool]$parameter.Default) }
+                            else { New-PodeWebTextbox -Name $parameter.Name -DisplayName $parameter.Label -Value "$($parameter.Default)" }
+                        }
+                        # A form needs at least one element, and a module may have no options.
+                        New-PodeWebRaw -Value '<span></span>'
+                    ) -ScriptBlock {
+                        param($Name)
+                        Invoke-NewRun -Name $Name -Options (ConvertTo-ModuleOption -Module (Get-FlightDeckModule -Name $Name) -Data $WebEvent.Data)
+                    }
+                    New-PodeWebButton -Name 'View script' -Id "view-$($module.Name)" -Colour Light -ArgumentList $module.Name -ScriptBlock { param($Name) Show-PodeWebModal -Id "script-$Name" }
+                    New-PodeWebRaw -Value "<p class='fd-soft'>$($module.Mode -eq 'Update' ? 'Runs with -WhatIf first. It lists changes without making them.' : 'Reads data only. It cannot change the tenant.')</p>"
+                )
+                New-PodeWebCell -Width '6' -Content (New-PodeWebRaw -Value (Get-FactHtml $facts))
+            )
+            New-PodeWebModal -Name (Split-Path $module.Script -Leaf) -Id "script-$($module.Name)" -Size Large -CloseText 'Close' -Content @(
+                # The invoke script first, then the config and functions it uses.
+                foreach ($file in @(Get-Item $module.Script) + @(Get-ChildItem $module.Path -File | Where-Object Extension -In '.ps1', '.psd1') + @(Get-ChildItem (Join-Path $module.Path 'functions') -File -ErrorAction SilentlyContinue) | Select-Object -Unique) {
+                    New-PodeWebRaw -Value "<h2 class='fd-file'>$(ConvertTo-SafeHtml ([IO.Path]::GetRelativePath($module.Path, $file.FullName).Replace('\', '/')))</h2>"
+                    New-PodeWebCodeBlock -Value (Get-Content $file.FullName -Raw) -NoHighlight
+                }
+            )
+            if ($check.Status -eq 'Changed') { New-ChangedScriptDialog -Module $module -Files $check.Files }
+        }
+    }
+
+    # Run page
+    Add-PodeWebPage -Name 'Run' -Path '/run' -Hide -NoTitle -NoBackArrow -ScriptBlock {
+        Invoke-PageContent {
+            $run = Get-FlightDeckRunById -Id $WebEvent.Query['value'] -ActiveRunId (Get-ActiveRunId)
+            if (!$run) { return New-PodeWebAlert -Type Warning -Value 'That run was not found.' }
+            # The module may have been removed since. The run still shows.
+            $module = Get-FlightDeckModule -Name $run.Module | Select-Object -First 1
+            Set-PodeWebBreadcrumb -Items @(
+                New-Breadcrumb -Name 'Home' -Url '/'
+                if ($module) {
+                    New-Breadcrumb -Name (Get-FlightDeck | Where-Object Id -EQ $module.Deck).Title -Url "/deck/$([uri]::EscapeDataString($module.Deck))"
+                    New-Breadcrumb -Name $run.Module -Url "/module?value=$($run.Module)"
+                }
+                else { New-Breadcrumb -Name $run.Module -Url '/' }
+                New-Breadcrumb -Name $run.RunId -Url '#' -Active
+            )
+            $hasReport = $run.Result -ne 'Running' -and (Test-Path (Join-Path $run.Path 'report.html')) -and (Get-Item (Join-Path $run.Path 'report.html')).Length
+            New-PodeWebGrid -Id 'run-grid' -Cells @(
+                New-PodeWebCell -Width '3' -Content @(
+                    if ($module -and !$module.Problem) {
+                        New-PodeWebButton -Name 'New Run' -Id "new-$($run.Module)" -FullWidth -DataValue $run.Tenant -ArgumentList $run.Module -ScriptBlock { param($Name) Invoke-NewRun -Name $Name -LastTenant $WebEvent.Data['Value'] }
+                    }
+                    New-PodeWebContainer -Id 'run-list' -NoBackground -Content @(
+                        New-PodeWebText -Value 'Runs' -Style Bold
+                        foreach ($other in Get-FlightDeckRun -Module $run.Module -ActiveRunId (Get-ActiveRunId) | Sort-Object SortKey -Descending) {
+                            New-PodeWebLink -Value "$($other.When)`n$(ConvertTo-SafeHtml $other.Tenant)" -Url (Get-RunUrl $other.Id) |
+                                Add-PodeWebClass -Value 'run-row', "run-$($other.Result.ToLowerInvariant() -replace ' ', '-')", ($other.Id -eq $run.Id ? 'run-open' : 'run-other')
+                        }
+                    )
+                )
+                New-PodeWebCell -Width '9' -Content @(
+                    New-PodeWebRaw -Value "<h1 class='fd-runtitle'>$(ConvertTo-SafeHtml $run.Module)<br><span>$($run.When)</span></h1>"
+                    New-ResultBadge $run.Result
+                    if ($run.Result -eq 'Pass with warnings') { New-PodeWebRaw -Value "<span class='fd-soft fd-why'>Some items failed. The report lists them.</span>" }
+                    if ($hasReport) { New-PodeWebButton -Name 'Open report' -Id 'open-report' -Url "/report?value=$([uri]::EscapeDataString($run.Id))" -NewTab -Icon 'open-in-new' }
+                    if ($run.Result -eq 'Fail') { New-PodeWebRaw -Value (Get-FailureHtml (Get-RunLog $run)) }
+                    New-PodeWebGrid -Id 'run-facts' -Cells @(
+                        foreach ($fact in @(@('Tenant', $run.Tenant), @('Mode', ($run.Mode -eq 'Applied' ? 'Changes applied' : 'Report only')), @('Version', ($run.Version ? $run.Version : 'Unknown')), @('File check', ($run.HashVerified ? 'Verified' : 'Not verified')))) {
+                            New-PodeWebCell -Content @((New-PodeWebParagraph -Value $fact[0]), (New-PodeWebText -Value (ConvertTo-SafeHtml $fact[1]) -Style Bold))
+                        }
+                    )
+                    if ($run.Result -eq 'Running') {
+                        New-PodeWebProgress -Name 'Run progress' -Id 'run-progress' -Value (Get-RunProgress (Get-RunLog $run)) -Striped -Animated -HideLabel
+                        New-PodeWebButton -Name 'Stop run' -Id 'stop-run' -Colour Light -DataValue $run.Id -ScriptBlock { Stop-SessionRun -Session (Get-SharedItem 'session') -Id $WebEvent.Data['Value'] }
+                        New-PodeWebTimer -Id "timer-$($run.Id -replace '\W', '-')" -Interval 1 -ArgumentList $run.Id -ScriptBlock {
+                            param($Id)
+                            $run = Get-FlightDeckRunById -Id $Id -ActiveRunId (Get-ActiveRunId)
+                            $log = Get-RunLog $run
+                            Update-LogBlock $log
+                            Update-PodeWebProgress -Id 'run-progress' -Value (Get-RunProgress $log)
+                            if ($run.Result -ne 'Running') { Reset-PodeWebPage }
+                        }
+                    }
+                    New-PodeWebTabs -Id 'run-tabs' -Tabs @(
+                        New-PodeWebTab -Name 'Log' -Content (New-LogBlock (Get-RunLog $run))
+                        New-PodeWebTab -Name 'Files' -Content @(
+                            $folder = "outputs/$(ConvertTo-SafeHtml $run.Id)"
+                            New-PodeWebRaw -Value "<dl class='fd-facts'><div><dt>Report</dt><dd>$($hasReport ? "<a href='/report?value=$([uri]::EscapeDataString($run.Id))' target='_blank' rel='noopener'>$folder/report.html</a>" : 'No report.html in this run')</dd></div><div><dt>Log</dt><dd>$folder/log.txt</dd></div></dl>"
+                        )
+                        New-PodeWebTab -Name 'run.json' -Content (New-PodeWebCodeBlock -Value (Read-SharedFile (Join-Path $run.Path 'run.json')) -NoHighlight)
+                    )
+                )
+            )
+            if ($module -and !$module.Problem) {
+                $check = Get-ModuleCheck $module
+                if ($check.Status -eq 'Changed') { New-ChangedScriptDialog -Module $module -Files $check.Files }
+            }
+        }
+    }
+
+    # Updates page. Finding and installing updates is step 4 of agents/PLAN.md.
+    Add-PodeWebPage -Name 'Updates' -Path '/updates' -Icon 'update' -NoTitle -NoBreadcrumb -ScriptBlock {
+        Invoke-PageContent {
+            New-PodeWebRaw -Value "<h1 class='fd-h1'>Updates</h1><p class='fd-note fd-unlisted'>Updates are not built yet. They need Flight Deck to be published on GitHub first.</p>"
+        }
+    }
+}

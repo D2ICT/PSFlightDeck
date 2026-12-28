@@ -1,0 +1,9 @@
+# Tenant data. The empty folder is published, but never the files in it.
+# The leading slash matters: it must not hide flightdecks/reports.
+/outputs/*
+!/outputs/.gitkeep
+
+# Kept on the maintainer's PC only.
+/agents/
+/AGENTS.md
+/website/

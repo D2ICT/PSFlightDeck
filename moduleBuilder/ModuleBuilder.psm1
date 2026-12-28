@@ -1,0 +1,215 @@
+# The parts of the module builder that do not talk to the tech: check answers and write files.
+# New-BuildModule.ps1 asks the questions. The names, categories and limits come from core/FlightDeck.psm1.
+
+$script:FlightDeckRoot = Split-Path $PSScriptRoot
+Import-Module (Join-Path $script:FlightDeckRoot 'core/FlightDeck.psm1')
+
+# Names that Flight Deck or PowerShell already uses on every script.
+$script:ReservedParameter = @('Tenant', 'LogPath', 'ReportPath') + [Management.Automation.Cmdlet]::CommonParameters + [Management.Automation.Cmdlet]::OptionalCommonParameters
+
+function ConvertTo-ModuleName {
+    # Joins the prefix and name, and makes the first letter a capital. A prefix typed again with the name is dropped.
+    param([Parameter(Mandatory)][string]$Prefix, [AllowEmptyString()][string]$Name)
+    $rest = $Name.Trim() -replace "^$Prefix-"
+    if ($rest) { $rest = $rest.Substring(0, 1).ToUpperInvariant() + $rest.Substring(1) }
+    "$Prefix-$rest"
+}
+
+function Test-NewModuleName {
+    # Returns what is wrong, or nothing.
+    param([AllowEmptyString()][string]$Name)
+    $problem = Test-ModuleName -Name $Name
+    if ($problem) { return $problem }
+    $existing = Get-FlightDeckModule | Where-Object Name -EQ $Name
+    if ($existing) { "$Name already exists in the $($existing.Deck) deck. Names must be unique across all decks, because run folders use them." }
+}
+
+function Test-AnswerText {
+    # Returns what is wrong with a text answer, or nothing.
+    param([AllowEmptyString()][string]$Text, [int]$MaximumLength)
+    if (!$Text.Trim()) { return 'This cannot be empty.' }
+    if ($MaximumLength -and $Text.Length -gt $MaximumLength) { return "This has $($Text.Length) characters. The limit is $MaximumLength." }
+    if ($Text.Contains('#>') -or $Text.Contains('<#')) { return 'This cannot contain <# or #>, because it is also used as a comment in the script.' }
+    $found = @(Find-TenantDetail -Text $Text)
+    if ($found) { "This contains $($found -join ', '). Do not use real email addresses or domains. Use contoso.com in examples." }
+}
+
+function Get-PermissionChoice {
+    # The answers to the question about Microsoft Graph access. The starter permissions cover users and group members.
+    # ReadOnly Login already asks for the two read permissions, so a customer has nothing new to approve for them.
+    param([Parameter(Mandatory)][string]$Mode)
+    $read = 'User.Read.All', 'GroupMember.Read.All'
+    $update = 'User.ReadWrite.All', 'GroupMember.ReadWrite.All'
+    @{ Label = "ReadOnly Graph access   $($read -join ', ')"; Value = @{ Read = $read; Update = @() } }
+    if ($Mode -eq 'Update') { @{ Label = "ReadWrite Graph access  the same, and $($update -join ', ')"; Value = @{ Read = $read; Update = $update } } }
+    @{ Label = 'I will add later        SKILL.md tells your agent how to find them'; Value = @{ Read = @(); Update = @() } }
+}
+
+function Get-RequiredModuleChoice {
+    $graph = (Get-FlightDeckConfig).RequiredModules | Where-Object Name -EQ 'Microsoft.Graph.Authentication'
+    @{ Label = "$($graph.Name) $($graph.Version)"; Value = @($graph) }
+    @{ Label = 'I will add later'; Value = @() }
+}
+
+function Get-ModuleToDo {
+    # What is still open in the config. Flight Deck refuses to treat the module as finished while this list has entries.
+    param([Parameter(Mandatory)][hashtable]$Answer)
+    if ($Answer.ReadPermissions) { 'Check the starter read permissions. Keep only what the module needs, and add what is missing.' }
+    else { 'Find the read permissions that the module needs, and add them to ReadPermissions.' }
+    if ($Answer.Mode -eq 'Update') {
+        if ($Answer.UpdatePermissions) { 'Check the starter update permissions. Keep only what the module needs, and add what is missing.' }
+        else { 'Find the update permissions that the module needs, and add them to UpdatePermissions.' }
+    }
+    if (!$Answer.RequiredModules) { 'Add the PowerShell modules that the module needs to RequiredModules. Leave it empty if it needs none.' }
+}
+
+function Test-OptionName {
+    param([AllowEmptyString()][string]$Name, [AllowEmptyCollection()][string[]]$Used = @())
+    if ($Name -notmatch '^[A-Za-z][A-Za-z0-9]*$') { return 'Use letters and numbers only, starting with a letter.' }
+    if ($Name -in $script:ReservedParameter) { return "$Name is already used by Flight Deck or PowerShell." }
+    if ($Name -in $Used) { return "$Name is already in the list." }
+}
+
+function Get-ConnectionWarning {
+    # What Flight Deck cannot do yet for this module. It can still be created.
+    param([Parameter(Mandatory)][hashtable]$Answer)
+    switch ($Answer.Category) {
+        'AD' { 'Flight Deck cannot sign in to on-premises Active Directory yet, so this module cannot run.' }
+        'Azure' { 'Flight Deck cannot sign in to Azure yet, so this module cannot run.' }
+        'Tool' { 'Every run still needs a connected tenant, even for a tool.' }
+    }
+    if ($Answer.RequiredModules.Name -contains 'ExchangeOnlineManagement') { 'Flight Deck cannot sign in to Exchange Online yet, so this module cannot run.' }
+    if ($Answer.Mode -eq 'Update') { 'Apply changes is not built yet, so this module can only show what it would change.' }
+}
+
+function ConvertTo-PowerShellText {
+    param([AllowEmptyString()][string]$Text)
+    "'$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text))'"
+}
+
+function ConvertTo-ConfigText {
+    # Writes config.psd1. Every answer is quoted, so that it cannot run as code.
+    param([Parameter(Mandatory)][hashtable]$Answer)
+    $list = { param($Items) $Items ? "@($(($Items | ForEach-Object { ConvertTo-PowerShellText $_ }) -join ', '))" : '@()' }
+    $required = @($Answer.RequiredModules | Where-Object { $_ } | ForEach-Object { "        @{ Name = $(ConvertTo-PowerShellText $_.Name); Version = $(ConvertTo-PowerShellText $_.Version) }" })
+    $options = @($Answer.Parameters | Where-Object { $_ } | ForEach-Object {
+            $default = $_.Type -eq 'Switch' ? ($_.Default ? '$true' : '$false') : (ConvertTo-PowerShellText $_.Default)
+            "        @{ Name = $(ConvertTo-PowerShellText $_.Name); Label = $(ConvertTo-PowerShellText $_.Label); Type = $(ConvertTo-PowerShellText $_.Type); Default = $default }"
+        })
+    @(
+        '@{'
+        foreach ($field in 'Title', 'Description', 'Details', 'Category', 'Author') { "    $($field.PadRight(17)) = $(ConvertTo-PowerShellText $Answer.$field)" }
+        "    License           = 'MIT'"
+        '    # Shows a Draft label. Set it to $false when the module is finished.'
+        '    Draft             = $true'
+        '    # What is still open. Remove each line when it is done. Draft must stay $true until the list is empty.'
+        '    ToDo              = @('
+        Get-ModuleToDo -Answer $Answer | ForEach-Object { "        $(ConvertTo-PowerShellText $_)" }
+        '    )'
+        "    Version           = '0.1.0'"
+        "    Script            = $(ConvertTo-PowerShellText "$($Answer.Name).ps1")"
+        "    Mode              = $(ConvertTo-PowerShellText $Answer.Mode)"
+        "    ReadPermissions   = $(& $list $Answer.ReadPermissions)"
+        "    UpdatePermissions = $(& $list $Answer.UpdatePermissions)"
+        if ($required) { '    RequiredModules   = @('; $required; '    )' } else { '    RequiredModules   = @()' }
+        if ($options) { '    Parameters        = @('; $options; '    )' } else { '    Parameters        = @()' }
+        '}'
+    ) -join "`n"
+}
+
+function Select-TemplateBlock {
+    # Keeps the lines between <!-- report --> and <!-- /report --> only for report modules, and the same for update.
+    # Removes <!-- template ... --> comments, which are for people who change the template.
+    param([Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][ValidateSet('report', 'update')][string]$Kind)
+    $other = $Kind -eq 'report' ? 'update' : 'report'
+    $Text = [regex]::Replace($Text, "(?s)<!-- $other -->\n.*?<!-- /$other -->\n", '')
+    $Text = [regex]::Replace($Text, "<!-- /?$Kind -->\n", '')
+    [regex]::Replace($Text, '(?s)<!-- template.*?-->\n+', '')
+}
+
+function Expand-Template {
+    # Replaces each {{Name}} in one pass, so that an answer containing {{...}} is left as it was typed.
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][hashtable]$Value, [Parameter(Mandatory)][string]$Kind)
+    $text = Select-TemplateBlock -Kind $Kind -Text ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $Name)).Replace("`r`n", "`n"))
+    [regex]::Replace($text, '\{\{(\w+)\}\}', { param($match) if (!$Value.ContainsKey($match.Groups[1].Value)) { throw "The template $Name uses $($match.Value), which has no value." }; $Value[$match.Groups[1].Value] })
+}
+
+function New-FlightDeckModule {
+    # Creates the module folder and adds it to the deck's README. Returns the folder path.
+    # If anything fails, the new folder is removed, so that a half-made module is never left in a deck.
+    param([Parameter(Mandatory)][hashtable]$Answer)
+    $problem = Test-NewModuleName -Name $Answer.Name
+    if ($problem) { throw $problem }
+    $DeckPath = Join-Path $script:FlightDeckRoot 'flightdecks' $Answer.Deck
+    if (!(Test-Path $DeckPath -PathType Container)) { throw "The deck $($Answer.Deck) does not exist. Choose a folder in flightdecks." }
+    $ModulePath = Join-Path $DeckPath 'modules' $Answer.Name
+    if (Test-Path $ModulePath) { throw "$ModulePath already exists. Choose another name." }
+
+    $isUpdate = $Answer.Mode -eq 'Update'
+    $options = @($Answer.Parameters | Where-Object { $_ })
+    $bullets = { param($Items, $None) $Items ? (($Items | ForEach-Object { "- $_" }) -join "`n") : $None }
+    $details = @($Answer.Details -split '\r?\n' | Where-Object { $_.Trim() })
+    $kind = $isUpdate ? 'update' : 'report'
+    $value = @{
+        Name              = $Answer.Name
+        Deck              = $Answer.Deck
+        Title             = $Answer.Title
+        Description       = $Answer.Description
+        Details           = ($details.Count -gt 1 ? (& $bullets $details) : "$details")
+        Category          = $Answer.Category
+        Author            = $Answer.Author
+        SkillName         = ($Answer.Name.ToLowerInvariant() -replace '[_-]+', '-')
+        SkillDescription  = (ConvertTo-Json "Build or change the Flight Deck module $($Answer.Name). $($Answer.Description)" -Compress)
+        ModeText          = $isUpdate ? 'Can make changes. Every run starts with -WhatIf, which only lists them.' : 'Report only. It must never change anything.'
+        ReadPermissions   = & $bullets @($Answer.ReadPermissions | Where-Object { $_ }) 'Not added yet.'
+        UpdatePermissions = & $bullets @($Answer.UpdatePermissions | Where-Object { $_ }) ($isUpdate ? 'Not added yet.' : 'None.')
+        RequiredModules   = & $bullets @($Answer.RequiredModules | Where-Object { $_ } | ForEach-Object { "$($_.Name) $($_.Version) or later" }) 'Not added yet.'
+        Options           = & $bullets @($options | ForEach-Object { "$($_.Label) (``$($_.Name)``)" }) 'None.'
+        Limits            = & $bullets @(Get-ConnectionWarning -Answer $Answer) 'None.'
+        Parameters        = -join ($options | ForEach-Object { ",`n    [$($_.Type -eq 'Switch' ? 'switch' : 'string')]`$$($_.Name)" })
+    }
+    $files = [ordered]@{ 'config.psd1' = (ConvertTo-ConfigText -Answer $Answer) + "`n" }
+    $templates = [ordered]@{
+        "$($Answer.Name).ps1"             = "templates/script-$kind.ps1.txt"
+        'Invoke-Tests.ps1'                = 'templates/Invoke-Tests.ps1.txt'
+        'README.md'                       = 'templates/README.md.txt'
+        'SKILL.md'                        = 'SKILL.md'
+        'CHANGELOG.md'                    = 'templates/CHANGELOG.md.txt'
+        'functions/Get-ModuleItem.ps1'    = $isUpdate ? 'templates/Get-ModuleItem-update.ps1.txt' : 'templates/Get-ModuleItem.ps1.txt'
+        'functions/Test-ModuleItem.ps1'   = $isUpdate ? 'templates/Test-ModuleItem-update.ps1.txt' : 'templates/Test-ModuleItem.ps1.txt'
+        "tests/$($Answer.Name).Tests.ps1" = "templates/tests-$kind.ps1.txt"
+    }
+    if ($isUpdate) { $templates['functions/Update-ModuleItem.ps1'] = 'templates/Update-ModuleItem.ps1.txt' }
+    foreach ($file in $templates.Keys) { $files[$file] = Expand-Template $templates[$file] $value -Kind $kind }
+
+    try {
+        foreach ($file in $files.Keys) {
+            $path = Join-Path $ModulePath $file
+            [void][IO.Directory]::CreateDirectory((Split-Path $path))
+            [IO.File]::WriteAllText($path, $files[$file])
+        }
+        $problem = Test-ModuleConfig -Config (Import-PowerShellDataFile (Join-Path $ModulePath 'config.psd1')) -ModulePath $ModulePath
+        if ($problem) { throw "The new module does not follow the rules. $problem" }
+    }
+    catch {
+        if (Test-Path $ModulePath) { Remove-Item $ModulePath -Recurse -Force }
+        throw
+    }
+    Add-DeckReadmeRow -DeckPath $DeckPath -Name $Answer.Name -Description $Answer.Description
+    $ModulePath
+}
+
+function Add-DeckReadmeRow {
+    # Adds the module to the table in the deck's README. Warns if the README has no place for it.
+    param([Parameter(Mandatory)][string]$DeckPath, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Description)
+    $path = Join-Path $DeckPath 'README.md'
+    $text = (Test-Path $path) ? [IO.File]::ReadAllText($path).Replace("`r`n", "`n") : ''
+    $row = "| $Name | $($Description.Replace('|', '\|')) |"
+    $table = [regex]::Match($text, '(?m)^\| Module \|.*\n\|[-| ]+\|(\n\|.*)*')
+    if ($table.Success) { $text = $text.Insert($table.Index + $table.Length, "`n$row") }
+    elseif ($text -match '(?m)^None yet\.$') { $text = $text.Replace('None yet.', "| Module | What it does |`n|---|---|`n$row") }
+    else { return Write-Warning "Add $Name to $path yourself. It has no module table." }
+    [IO.File]::WriteAllText($path, $text)
+}
+
+Export-ModuleMember -Function *

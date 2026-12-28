@@ -1,0 +1,14 @@
+# Invented users in an invented group. They exist only in memory, so the example can change them safely.
+# EDIT: remove this list when Get-ModuleItem reads real data.
+$script:SampleItem = @(
+    [pscustomobject]@{ id = '1'; displayName = 'Sample User 1'; value = 'In Sample Group A' }
+    [pscustomobject]@{ id = '2'; displayName = 'Sample User 2'; value = 'Not in Sample Group A' }
+    [pscustomobject]@{ id = '3'; displayName = 'Sample User 3'; value = 'In Sample Group A' }
+)
+
+function Get-ModuleItem {
+    # Reads the items this module checks. With -Id, it reads one item again, to confirm a change.
+    # EDIT: replace the sample with real data. See step 4 in SKILL.md.
+    param([string]$Id)
+    $script:SampleItem | Where-Object { !$Id -or $_.id -eq $Id } | ForEach-Object { $_.PSObject.Copy() }
+}

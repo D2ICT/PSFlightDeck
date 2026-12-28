@@ -1,0 +1,9 @@
+function Update-ModuleItem {
+    # Changes one item. The script calls this only after the tech approves.
+    [CmdletBinding(SupportsShouldProcess)]
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$Value)
+    if ($PSCmdlet.ShouldProcess($Item.displayName, "Change the value to '$Value'")) {
+        # EDIT: replace this example with one real change to one item. See step 5 in SKILL.md.
+        ($script:SampleItem | Where-Object id -EQ $Item.id).value = $Value
+    }
+}

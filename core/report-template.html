@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{{title}}</title>
+<style>
+:root { color-scheme: light dark; --page: light-dark(#ffffff, #1b222d); --ink: light-dark(#1f2733, #eef1f5); --soft: light-dark(#4d5963, #abb5bf); --line: light-dark(#dce1e6, #3a4553); --band: light-dark(#f2f4f7, #242d3a); }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+header, main, .sample, .warning, .totals { padding-inline: max(5vw, 16px); }
+header { background: #596d90; color: #ffffff; padding-block: 26px 32px; }
+header, .sample, .warning, .tag { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+header p { margin: 0; }
+.brand { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; margin-bottom: 26px; }
+.logo { display: flex; background: #ffffff; border-radius: 6px; padding: 10px 14px; }
+.logo img { display: block; max-width: min(245px, 100%); max-height: 36px; }
+.tenant { font-size: 22px; font-weight: 600; overflow-wrap: anywhere; }
+h1 { margin: 0 0 10px; font-size: clamp(28px, 4.4vw, 42px); line-height: 1.1; text-wrap: balance; max-width: 26ch; overflow-wrap: anywhere; }
+h2 { font-size: 21px; line-height: 1.25; margin: 38px 0 10px; }
+.warning { background: #fbe0c8; color: #5a2400; padding-block: 14px; overflow-wrap: anywhere; }
+.sample { background: #fff1cf; color: #3a2600; padding-block: 14px; }
+.sample p, .warning p { margin: 0; }
+.totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr)); gap: 18px 20px; margin: 0; padding-block: 22px; background: var(--band); }
+.totals dt, .facts dt { color: var(--soft); font-size: 14px; }
+.totals dd { margin: 0; font-size: clamp(23px, 3.2vw, 32px); font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+main { padding-bottom: 48px; }
+ul { max-width: 75ch; margin: 0; padding-left: 20px; }
+li { margin: 5px 0; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 14px 28px; margin: 0; }
+.facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+label { display: block; margin: 0 0 6px; font-weight: 600; font-size: 14px; }
+input { width: min(100%, 400px); height: 44px; padding: 0 12px; border: 1px solid #6e7c85; border-radius: 7px; background: var(--page); color: inherit; font: inherit; }
+input:focus-visible { outline: 3px solid #7f98b7; outline-offset: 2px; }
+#count { color: var(--soft); margin: 12px 0; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { min-width: 110px; padding: 11px 14px 11px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { border-bottom: 2px solid var(--ink); font-size: 14px; }
+td:first-child { font-weight: 600; }
+.small { max-width: 640px; }
+.number { text-align: right; font-variant-numeric: tabular-nums; }
+.tag { display: inline-block; padding: 1px 9px; border-radius: 5px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.good { background: #dcefe4; color: #0c4a2f; }
+.bad { background: #fbe3df; color: #7a170d; }
+@media print { label, input, #count { display: none; } .scroll { overflow: visible; } th, td { min-width: 0; } tr { break-inside: avoid; } thead { display: table-header-group; } }
+</style>
+</head>
+<body>
+<header>
+<div class="brand">{{brand}}<p>{{time}}</p></div>
+<h1>{{finding}}</h1>
+<p>{{subtitle}}</p>
+</header>
+{{sample}}
+{{warning}}
+{{totals}}
+<main>
+{{content}}
+<h2>Run details</h2>
+<dl class="facts">{{facts}}</dl>
+</main>
+<script>
+const box = document.getElementById('filter');
+box?.addEventListener('input', () => {
+    const text = box.value.trim().toLowerCase();
+    const rows = [...document.querySelectorAll('#rows tbody tr')];
+    rows.forEach((row) => { row.hidden = ![...row.cells].some((cell) => cell.textContent.toLowerCase().includes(text)); });
+    document.getElementById('count').textContent = `Showing ${rows.filter((row) => !row.hidden).length} of ${rows.length} rows`;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,137 @@
+# Core: install and first run
+
+`core` holds the Flight Deck framework. Its web pages, CSS and logo are in `core/web`.
+
+## What you need
+
+- Windows with PowerShell 7.6 or later. Run `$PSVersionTable.PSVersion` to check. Windows PowerShell 5.1 does not work.
+- Internet access, to install the modules and to reach Microsoft 365.
+- No administrator rights on the PC. The modules install for your account only.
+- A Global Reader account in the tenant. An admin must approve its read permissions once. See [Need admin approval](#fix-need-admin-approval).
+
+## Install
+
+1. Open PowerShell 7 and install the three modules. Use these exact versions:
+
+   ```powershell
+   Install-PSResource -Name Pode -Version 2.14.2
+   Install-PSResource -Name Pode.Web -Version 1.0.0-rc1 -Prerelease
+   Install-PSResource -Name Microsoft.Graph.Authentication -Version 2.41.1
+   ```
+
+   If it asks whether to trust PSGallery, check the module name, then answer `Y`.
+
+2. Go to the Flight Deck folder and start it:
+
+   ```powershell
+   ./launch-FlightDeck.ps1
+   ```
+
+Your browser opens by itself. Press Ctrl+C in PowerShell to stop. That also signs out.
+
+## Run a report
+
+1. Open a module and click Run report.
+2. Click ReadOnly Login and sign in with a Global Reader account. Flight Deck opens the tenant that the account belongs to. If you use a partner or guest account, enter the customer's domain first. The Microsoft window can open behind your browser.
+3. The script starts by itself after you sign in. When it finishes, click Open report.
+
+You can also sign in first, with ReadOnly Login at the top of any page. Every module then uses that sign-in until you close the session.
+
+## What is in this folder
+
+| File | What it does |
+|---|---|
+| `config.psd1` | Core version, idle time, required modules, and the address of the published file hashes |
+| `FlightDeck.psm1` | Finds decks and modules, checks files, records runs, and writes logs and reports |
+| `FlightDeck.Session.psm1` | Starts and controls the tenant session |
+| `Update-HashFile.ps1` | For maintainers. Adds core and the published modules to `FILEHASHES.txt` |
+| `Start-TenantSession.ps1` | The separate process that signs in and runs modules |
+| `report-template.html` | The layout of every report. The tenant's logo comes from its Microsoft sign-in branding |
+| `web/` | The pages |
+
+## Fix: "Need admin approval"
+
+Microsoft shows this the first time a Global Reader signs in to a tenant, because that role cannot approve permissions. The app is called Microsoft Graph Command Line Tools. A Global Administrator approves it once for each tenant, and again if a new module needs more permissions.
+
+Flight Deck needs `User.Read`, `RoleManagement.Read.Directory` and the `ReadPermissions` in each module's `config.psd1`.
+
+**For one account only (recommended)**
+
+1. Click "Return to the application without granting consent".
+2. Open a new PowerShell 7 window. Change `$user`, and add any other module permissions to `$scopes`. Then run this and sign in as the Global Administrator. If Microsoft asks for approval, leave "Consent on behalf of your organization" unticked.
+
+   ```powershell
+   $user   = 'globalreader@contoso.com'
+   $scopes = 'openid', 'profile', 'offline_access', 'User.Read', 'User.Read.All', 'GroupMember.Read.All', 'RoleManagement.Read.Directory'
+
+   Connect-MgGraph -Scopes 'User.Read.All', 'Application.Read.All', 'DelegatedPermissionGrant.ReadWrite.All' -ContextScope Process -NoWelcome
+
+   $api   = 'https://graph.microsoft.com/v1.0'
+   $app   = Invoke-MgGraphRequest -Uri "$api/servicePrincipals(appId='$((Get-MgContext).ClientId)')"
+   $graph = Invoke-MgGraphRequest -Uri "$api/servicePrincipals(appId='00000003-0000-0000-c000-000000000000')"
+   $id    = (Invoke-MgGraphRequest -Uri "$api/users/$user").id
+   $old   = (Invoke-MgGraphRequest -Uri "$api/users/$id/oauth2PermissionGrants").value | Where-Object { $_.clientId -eq $app.id -and $_.resourceId -eq $graph.id }
+
+   if ($old) {
+       $all = @($old.scope -split ' ') + $scopes | Where-Object { $_ } | Sort-Object -Unique
+       Invoke-MgGraphRequest -Method PATCH -Uri "$api/oauth2PermissionGrants/$($old.id)" -Body @{ scope = $all -join ' ' }
+   } else {
+       Invoke-MgGraphRequest -Method POST -Uri "$api/oauth2PermissionGrants" -Body @{ clientId = $app.id; consentType = 'Principal'; principalId = $id; resourceId = $graph.id; scope = $scopes -join ' ' } | Out-Null
+   }
+   (Invoke-MgGraphRequest -Uri "$api/users/$id/oauth2PermissionGrants").value | Where-Object clientId -EQ $app.id | ForEach-Object { $_.scope }
+   Disconnect-MgGraph | Out-Null
+   ```
+
+3. Check that the last line lists every permission in `$scopes`. Wait a minute, then use ReadOnly Login again.
+
+This follows [Microsoft's steps for one user](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-consent-single-user).
+
+**For everyone in the tenant**
+
+1. Click "Have an admin account? Sign in with that account" and sign in as the Global Administrator.
+2. Read the list of permissions, tick "Consent on behalf of your organization" and accept.
+3. Flight Deck may now be signed in as the admin. Click Close session, then use ReadOnly Login with the Global Reader account.
+
+People still see only what their own role allows.
+
+## Fix: "is not digitally signed"
+
+```
+launch-FlightDeck.ps1 cannot be loaded. The file ... is not digitally signed.
+You cannot run this script on the current system.
+```
+
+Windows marks files that were downloaded from the internet, and PowerShell will not run marked scripts unless they are signed. Try these in order.
+
+1. **Unblock the files.** Do this only for files you trust. Run it in the Flight Deck folder:
+
+   ```powershell
+   Get-ChildItem -Recurse | Unblock-File
+   ```
+
+2. **If it is still blocked, allow scripts in this window only.** This ends when you close the window:
+
+   ```powershell
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+   ./launch-FlightDeck.ps1
+   ```
+
+3. **If that is refused, your organisation controls the setting.** Run this to see where it is set:
+
+   ```powershell
+   Get-ExecutionPolicy -List
+   ```
+
+   A value beside `MachinePolicy` or `UserPolicy` comes from company policy, and overrides step 2. Ask your administrator. Do not try to get around it.
+
+Do not set `Bypass` for `CurrentUser` or `LocalMachine`. That turns the protection off for every script.
+
+## Other problems
+
+| Problem | Fix |
+|---|---|
+| It lists modules to install | Repeat step 1 of Install in PowerShell 7 |
+| The address is already in use | Another copy is probably running. Stop it with Ctrl+C, or use another port: `./launch-FlightDeck.ps1 -Port 8081` |
+| The browser shows 403 | Use the full address printed in PowerShell, including `?key=`. The key changes at every start |
+| A red bar on Home says that Flight Deck's own files have been changed | Get a clean copy, unless you know who changed the files and why |
+| A yellow bar says the account can make changes | Close the session and sign in with a Global Reader account |

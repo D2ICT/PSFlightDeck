@@ -1,0 +1,79 @@
+# Tests for {{Name}}. Everything from the tenant is replaced with invented data, so nothing connects.
+# Run ../Invoke-Tests.ps1 to run them.
+
+BeforeAll {
+    $modulePath = Split-Path $PSScriptRoot
+    $root = Split-Path (Split-Path (Split-Path (Split-Path $modulePath)))
+    Import-Module (Join-Path $root 'core/FlightDeck.psm1') -Force
+    $script = Join-Path $modulePath '{{Name}}.ps1'
+    $paths = @{ LogPath = (Join-Path $TestDrive 'log.txt'); ReportPath = (Join-Path $TestDrive 'report.html') }
+
+    # Records any direct call to Graph.
+    function Invoke-MgGraphRequest { param($Method, $Uri, $Body, $OutputType) }
+    Mock Invoke-MgGraphRequest { }
+    # EDIT: replace this with invented data that has the same fields as your real data. See step 7 in SKILL.md.
+    Mock Get-FlightDeckGraphData { [pscustomobject]@{ id = '1'; displayName = 'Example item' } }
+}
+
+Describe '{{Name}}: rules' {
+    It 'has a valid config and no reports or logs folder' { Test-ModuleConfig -Config (Import-PowerShellDataFile (Join-Path $modulePath 'config.psd1')) -ModulePath $modulePath | Should -BeNullOrEmpty }
+    It 'contains no email address or domain except contoso.com' {
+        Get-ChildItem $modulePath -File -Recurse | ForEach-Object { Find-TenantDetail -Text (Get-Content $_.FullName -Raw) } | Should -BeNullOrEmpty
+    }
+    It 'uses no other module' {
+        $code = (@(Get-Item $script) + @(Get-ChildItem (Join-Path $modulePath 'functions') -Filter *.ps1) | Get-Content -Raw) -join "`n"
+        $code | Should -Not -Match 'flightdecks|modules[\\/]|\.\.[\\/]'
+    }
+    It 'is finished when it is no longer a draft' {
+        if ((Import-PowerShellDataFile (Join-Path $modulePath 'config.psd1')).Draft) { return }
+        $code = (@(Get-Item $script) + @(Get-ChildItem (Join-Path $modulePath 'functions') -Filter *.ps1) | Get-Content -Raw) -join "`n"
+        $code | Should -Not -Match 'usesSampleData = \$true|Example item|Sample (User|Group)|Write here'
+        $code + (Get-Content $PSCommandPath -Raw) | Should -Not -Match '(?m)^\s*# EDIT' -Because 'each EDIT comment is a step that is still open'
+        $readme = Get-Content (Join-Path $modulePath 'README.md') -Raw
+        $config = Import-PowerShellDataFile (Join-Path $modulePath 'config.psd1')
+        foreach ($permission in @($config.ReadPermissions) + @($config.UpdatePermissions) | Where-Object { $_ }) { $readme | Should -Match ([regex]::Escape($permission)) -Because 'README.md must list every permission' }
+        Get-Content (Join-Path $modulePath 'CHANGELOG.md') -Raw | Should -Match "(?m)^## $([regex]::Escape($config.Version))\s*$" -Because 'CHANGELOG.md must have an entry for the version in config.psd1'
+    }
+    It 'refuses to start outside Flight Deck' { { & $script -WhatIf } | Should -Throw '*not started by Flight Deck*' }
+    It 'uses ShouldProcess' {
+        $code = (@(Get-Item $script) + @(Get-ChildItem (Join-Path $modulePath 'functions') -Filter *.ps1) | Get-Content -Raw) -join "`n"
+        $code | Should -Match 'SupportsShouldProcess'
+        $code | Should -Match '\.ShouldProcess\('
+    }
+}
+
+Describe '{{Name}}: runs' {
+    BeforeEach {
+        Clear-FlightDeckFailedItem
+        Remove-Item $paths.ReportPath -ErrorAction Ignore
+    }
+    It 'creates its report and changes nothing under -WhatIf' {
+        & $script -Tenant 'contoso.com' @paths -WhatIf
+        $paths.ReportPath | Should -Exist
+        Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly -ParameterFilter { $Method -and $Method -ne 'GET' }
+    }
+    It 'creates a report when nothing is found' {
+        Mock Get-FlightDeckGraphData { }
+        & $script -Tenant 'contoso.com' @paths -WhatIf
+        $paths.ReportPath | Should -Exist
+    }
+    It 'logs the current value of each item in the preview' {
+        Remove-Item $paths.LogPath -ErrorAction Ignore
+        & $script -Tenant 'contoso.com' @paths -WhatIf
+        $log = Get-Content $paths.LogPath -Raw
+        $log | Should -Match 'Preview finished'
+        $log | Should -Not -Match 'Changed: '
+    }
+    It 'previews, changes, then confirms each item' {
+        # This test makes the changes, so it runs only on the sample data.
+        # When the module uses real commands, replace it with your own test. Mock every command that changes something.
+        if ((Get-Content $script -Raw) -notmatch 'usesSampleData = \$true') { return Set-ItResult -Skipped -Because 'the module uses real commands. Write a test that mocks them' }
+        Remove-Item $paths.LogPath -ErrorAction Ignore
+        & $script -Tenant 'contoso.com' @paths -Confirm:$false
+        $log = Get-Content $paths.LogPath -Raw
+        $log | Should -Match '(?s)Preview: Sample User 1\. Current value: In Sample Group A.*Preview finished.*Changed: Sample User 1.*Confirmed: Sample User 1\. Current value: Not in Sample Group A'
+        Get-Content $paths.ReportPath -Raw | Should -Match '2 of 2 changes are confirmed'
+        @(Get-FlightDeckFailedItem).Count | Should -Be 0
+    }
+    # EDIT: add tests for: a compliant item, an item that is not compliant, one failed item, and each option.
+}

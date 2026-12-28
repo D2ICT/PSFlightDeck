@@ -1,0 +1,7 @@
+function Test-ModuleItem {
+    # Compliance test for one item: $true when it is compliant, $false when it is not.
+    # This function only looks at the item. It never changes anything.
+    param([Parameter(Mandatory)]$Item)
+    # EDIT: replace this example check. See step 5 in SKILL.md.
+    $Item.value -eq 'Expected'
+}

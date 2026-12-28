@@ -1,0 +1,78 @@
+#Requires -Version 7.6
+<#
+.SYNOPSIS
+  {{Title}}
+.DESCRIPTION
+  {{Description}}
+  Flight Deck starts this script, signs in and provides the paths.
+#>
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [string]$Tenant,
+    [string]$LogPath,
+    [string]$ReportPath{{Parameters}}
+)
+
+$ErrorActionPreference = 'Stop'
+if (!$Tenant -or !$LogPath -or !$ReportPath -or !(Get-Command Write-FlightDeckLog -ErrorAction Ignore)) { throw 'This script was not started by Flight Deck. Run launch-FlightDeck.ps1, then open this module.' }
+
+. (Join-Path $PSScriptRoot 'functions/Get-ModuleItem.ps1')
+. (Join-Path $PSScriptRoot 'functions/Test-ModuleItem.ps1')
+
+# EDIT 1: set this to $false when Get-ModuleItem reads real data. Until then, the report has a Sample data banner.
+$usesSampleData = $true
+if ($usesSampleData) { Write-FlightDeckLog -LogPath $LogPath -Level Warning -Message 'This run uses sample data. Nothing was read from the tenant.' }
+
+Write-FlightDeckLog -LogPath $LogPath -Message 'Reading items'
+$items = @(Get-ModuleItem)
+Write-FlightDeckLog -LogPath $LogPath -Message "Found $($items.Count) items"
+
+# EDIT 2: change the columns. Each row has one property for each column. Keep Result.
+$checked = 0
+$failed = 0
+$rows = @(foreach ($item in $items) {
+        try {
+            [pscustomobject]@{
+                'Item'   = $item.displayName
+                'Value'  = $item.value
+                'Result' = (Test-ModuleItem -Item $item) ? 'Compliant' : 'Not compliant'
+            }
+        }
+        catch {
+            # One item must not end the run for all the others.
+            $failed++
+            Add-FlightDeckFailedItem -LogPath $LogPath -Item $item.displayName -Reason $_.Exception.Message
+        }
+        $checked++
+        if ($checked % 25 -eq 0 -or $checked -eq $items.Count) { Write-FlightDeckLog -LogPath $LogPath -Message "Checked $checked of $($items.Count) items" }
+    })
+if ($failed -and $failed -eq $items.Count) { throw 'Could not check any item. Read the log for the reason, then run the script again.' }
+
+# Every figure comes from the rows, so that the report always agrees with its own table.
+$compliant = @($rows | Where-Object Result -EQ 'Compliant').Count
+$notCompliant = $rows.Count - $compliant
+# EDIT 3: write the report. Use the numbers above, and never type a figure by hand.
+$report = @{
+    ReportPath = $ReportPath
+    ModulePath = $PSScriptRoot
+    Tenant     = $Tenant
+    Finding    = "$notCompliant of $($rows.Count) checked items are not compliant"
+    Total      = [ordered]@{
+        'Items found'         = $items.Count
+        'Items checked'       = $rows.Count
+        'Compliant items'     = $rows.Count ? "$compliant ($(Format-Percentage -Part $compliant -Whole $rows.Count))" : 0
+        'Not compliant items' = $notCompliant
+    }
+    Summary    = @(if ($notCompliant) { 'The data does not say why these items are not compliant.' })
+    Action     = @(if ($notCompliant) { 'Write here what the tech must do about an item that is not compliant.' })
+    TableTitle = 'All items'
+    Column     = 'Item', 'Value', 'Result'
+    Row        = $rows
+    Note       = @(
+        'Write here what the data does not show.'
+    )
+    Source     = 'Write here where the data comes from'
+    SampleData = $usesSampleData
+}
+New-FlightDeckReport @report
+Write-FlightDeckLog -LogPath $LogPath -Message 'Report saved'

@@ -1,0 +1,8 @@
+function Get-ModuleItem {
+    # EDIT: replace these invented items with real data. See step 4 in SKILL.md.
+    [pscustomobject]@{ id = '1'; displayName = 'Example item 1'; value = 'Expected' }
+    [pscustomobject]@{ id = '2'; displayName = 'Example item 2'; value = 'Different' }
+    [pscustomobject]@{ id = '3'; displayName = 'Example item 3'; value = 'Expected' }
+    [pscustomobject]@{ id = '4'; displayName = 'Example item 4'; value = 'Different' }
+    [pscustomobject]@{ id = '5'; displayName = 'Example item 5'; value = 'Expected' }
+}

@@ -1,0 +1,101 @@
+#Requires -Version 7.6
+<#
+.SYNOPSIS
+  {{Title}}
+.DESCRIPTION
+  {{Description}}
+  Flight Deck starts this script, signs in and provides the paths.
+#>
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [string]$Tenant,
+    [string]$LogPath,
+    [string]$ReportPath{{Parameters}}
+)
+
+$ErrorActionPreference = 'Stop'
+if (!$Tenant -or !$LogPath -or !$ReportPath -or !(Get-Command Write-FlightDeckLog -ErrorAction Ignore)) { throw 'This script was not started by Flight Deck. Run launch-FlightDeck.ps1, then open this module.' }
+
+. (Join-Path $PSScriptRoot 'functions/Get-ModuleItem.ps1')
+. (Join-Path $PSScriptRoot 'functions/Test-ModuleItem.ps1')
+. (Join-Path $PSScriptRoot 'functions/Update-ModuleItem.ps1')
+
+# EDIT 1: set this to $false when Get-ModuleItem reads real data. Until then, the report has a Sample data banner.
+$usesSampleData = $true
+if ($usesSampleData) { Write-FlightDeckLog -LogPath $LogPath -Level Warning -Message 'This run uses sample data. Nothing was read from the tenant.' }
+
+# EDIT 2: the value that every changed item must get.
+$newValue = 'Not in Sample Group A'
+
+Write-FlightDeckLog -LogPath $LogPath -Message 'Reading items'
+$items = @(Get-ModuleItem)
+Write-FlightDeckLog -LogPath $LogPath -Message "Found $($items.Count) items"
+
+# Step 1, preview: find what must change, and log the current value of each item before anything is touched.
+$checked = 0
+$failed = 0
+$plan = [Collections.Generic.List[object]]::new()
+foreach ($item in $items) {
+    try {
+        if (!(Test-ModuleItem -Item $item)) {
+            # EDIT 3: use the property that you change in place of value.
+            $plan.Add([pscustomobject]@{ 'Item' = $item.displayName; 'Old value' = $item.value; 'New value' = $newValue; 'Result' = 'Would change'; Source = $item })
+            Write-FlightDeckLog -LogPath $LogPath -Message "Preview: $($item.displayName). Current value: $($item.value). New value: $($plan[-1].'New value')"
+        }
+    }
+    catch {
+        # One item must not end the run for all the others.
+        $failed++
+        Add-FlightDeckFailedItem -LogPath $LogPath -Item $item.displayName -Reason $_.Exception.Message
+    }
+    $checked++
+    if ($checked % 25 -eq 0 -or $checked -eq $items.Count) { Write-FlightDeckLog -LogPath $LogPath -Message "Checked $checked of $($items.Count) items" }
+}
+Write-FlightDeckLog -LogPath $LogPath -Message "Preview finished. Items to change: $($plan.Count)"
+
+foreach ($row in $plan) {
+    # -WhatIf makes ShouldProcess return $false. A run without approval therefore stops at the preview.
+    if (!$PSCmdlet.ShouldProcess($row.Item, "Change '$($row.'Old value')' to '$($row.'New value')'")) { continue }
+    try {
+        # Step 2, change: only after the tech approves, one item at a time.
+        $row.Result = 'Not changed'
+        Update-ModuleItem -Item $row.Source -Value $row.'New value' -WhatIf:$WhatIfPreference
+        $row.Result = 'Not confirmed'
+        Write-FlightDeckLog -LogPath $LogPath -Message "Changed: $($row.Item)"
+
+        # Step 3, confirm: read the item again and run the same test.
+        $after = Get-ModuleItem -Id $row.Source.id
+        if (!$after -or !(Test-ModuleItem -Item $after)) { throw 'The change was sent, but a new check did not confirm it.' }
+        $row.Result = 'Changed and confirmed'
+        # EDIT 4: use the same property here as in EDIT 3.
+        Write-FlightDeckLog -LogPath $LogPath -Message "Confirmed: $($row.Item). Current value: $($after.value)"
+    }
+    catch {
+        $failed++
+        Add-FlightDeckFailedItem -LogPath $LogPath -Item $row.Item -Reason $_.Exception.Message
+    }
+}
+
+$confirmed = @($plan | Where-Object Result -EQ 'Changed and confirmed').Count
+# EDIT 5: write the report. Use the numbers above, and never type a figure by hand.
+# The report is saved before the script can stop, so that completed changes are never lost.
+$report = @{
+    ReportPath = $ReportPath
+    ModulePath = $PSScriptRoot
+    Tenant     = $Tenant
+    Finding    = $WhatIfPreference ? "$($plan.Count) of $($items.Count) items would change" : "$confirmed of $($plan.Count) changes are confirmed"
+    Total      = [ordered]@{ 'Items found' = $items.Count; 'Items to change' = $plan.Count; 'Failed items' = $failed }
+    Action     = @(if ($WhatIfPreference -and $plan.Count) { 'Check each planned change before you apply it.' })
+    TableTitle = $WhatIfPreference ? 'Planned changes' : 'Changes'
+    Column     = 'Item', 'Old value', 'New value', 'Result'
+    Row        = $plan
+    Note       = @(
+        'Write here what the data does not show.'
+    )
+    Source     = 'Write here where the data comes from'
+    SampleData = $usesSampleData
+    Applied    = !$WhatIfPreference
+}
+New-FlightDeckReport @report
+Write-FlightDeckLog -LogPath $LogPath -Message 'Report saved'
+if ($failed -and $failed -eq $items.Count) { throw 'Every item failed. Read the report for what was changed, then run the script again.' }

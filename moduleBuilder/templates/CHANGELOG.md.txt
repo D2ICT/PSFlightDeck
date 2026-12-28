@@ -1,0 +1,7 @@
+# Changelog: {{Name}}
+
+Every version of this module, newest first.
+
+## 0.1.0
+
+- Created with the module builder. A draft with sample data.
