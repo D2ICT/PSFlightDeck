@@ -47,12 +47,19 @@ None.
 | Pass with warnings | The script finished, but some items failed. The report lists them |
 | Fail | The script stopped. The run page says what happened and what to do |
 
-## Compliant and Not compliant
+## Compliant, Not compliant and Not checked
 
 A guest is **Not compliant** when the account is enabled and one of these is true:
 
 - The guest was added more than 90 days ago, and has no successful sign-in in the last 90 days or none on record.
+- The guest has no date added, and the last successful sign-in is more than 90 days ago.
 - The invitation is still pending, and the guest was added more than 30 days ago.
+
+An enabled guest with no warning is **Not checked** when one of these is true:
+
+- Microsoft Graph refused the sign-in dates.
+- The guest has no date added and no sign-in on record.
+- The invitation is pending, and the guest has no date added.
 
 All other guests are **Compliant**. Disabled guests are always Compliant.
 
@@ -60,14 +67,14 @@ All other guests are **Compliant**. Disabled guests are always Compliant.
 
 ## Limits
 
-- Without an Entra ID P1 or P2 license, inactivity is not checked. The heading of the report says so. Compliant does not mean active.
+- Microsoft Graph can refuse the sign-in dates. This usually means that there is no Entra ID P1 or P2 license. Inactivity is then not checked. The heading of the report says so.
 - Microsoft has no successful sign-in dates from before December 2023.
 - A new sign-in can take some hours to show.
 - The data does not say why a guest has not signed in.
 
 ## If something looks wrong
 
-A licensed tenant can sometimes show that sign-in dates are not available. See [this Microsoft page](https://learn.microsoft.com/troubleshoot/entra/entra-id/users-groups-entra-apis/b2c-or-tenant-premium-license-sign-in-activities). Run the report again. If the result is the same, contact the module author.
+Microsoft Graph can sometimes refuse the sign-in dates for a tenant that has a license. See [this Microsoft page](https://learn.microsoft.com/troubleshoot/entra/entra-id/users-groups-entra-apis/b2c-or-tenant-premium-license-sign-in-activities). Run the report again. If the result is the same, contact the module author.
 
 ## About
 

@@ -27,15 +27,17 @@ Write-FlightDeckLog -LogPath $LogPath -Message 'Reading items'
 $items = @(Get-ModuleItem)
 Write-FlightDeckLog -LogPath $LogPath -Message "Found $($items.Count) items"
 
-# EDIT 2: change the columns. Each row has one property for each column. Keep Result.
+# EDIT 2: change the columns. Each row has one property for each column. Keep the Result line as it is.
 $checked = 0
 $failed = 0
 $rows = @(foreach ($item in $items) {
         try {
+            # $null means that the data cannot answer the question. It must never look Compliant.
+            $isCompliant = Test-ModuleItem -Item $item
             [pscustomobject]@{
                 'Item'   = $item.displayName
                 'Value'  = $item.value
-                'Result' = (Test-ModuleItem -Item $item) ? 'Compliant' : 'Not compliant'
+                'Result' = $null -eq $isCompliant ? 'Not checked' : ($isCompliant ? 'Compliant' : 'Not compliant')
             }
         }
         catch {
@@ -48,22 +50,27 @@ $rows = @(foreach ($item in $items) {
     })
 if ($failed -and $failed -eq $items.Count) { throw 'Could not check any item. Read the log for the reason, then run the script again.' }
 
-# Every figure comes from the rows, so that the report always agrees with its own table.
+# Results come from the rows, so that the report agrees with its own table. Not checked also counts the failed items, so the numbers add up to every item found.
 $compliant = @($rows | Where-Object Result -EQ 'Compliant').Count
-$notCompliant = $rows.Count - $compliant
+$notCompliant = @($rows | Where-Object Result -EQ 'Not compliant').Count
+$tested = $compliant + $notCompliant
+$notChecked = $items.Count - $tested
 # EDIT 3: write the report. Use the numbers above, and never type a figure by hand.
 $report = @{
     ReportPath = $ReportPath
     ModulePath = $PSScriptRoot
     Tenant     = $Tenant
-    Finding    = "$notCompliant of $($rows.Count) checked items are not compliant"
+    Finding    = "$notCompliant of $tested checked items are not compliant"
     Total      = [ordered]@{
         'Items found'         = $items.Count
-        'Items checked'       = $rows.Count
-        'Compliant items'     = $rows.Count ? "$compliant ($(Format-Percentage -Part $compliant -Whole $rows.Count))" : 0
+        'Compliant items'     = $tested ? "$compliant ($(Format-Percentage -Part $compliant -Whole $tested))" : 0
         'Not compliant items' = $notCompliant
+        'Not checked'         = $notChecked
     }
-    Summary    = @(if ($notCompliant) { 'The data does not say why these items are not compliant.' })
+    Summary    = @(
+        if ($notChecked) { "$notChecked of $($items.Count) items could not be checked. They are not counted as Compliant." }
+        if ($notCompliant) { 'The data does not say why these items are not compliant.' }
+    )
     Action     = @(if ($notCompliant) { 'Write here what the tech must do about an item that is not compliant.' })
     TableTitle = 'All items'
     Column     = 'Item', 'Value', 'Result'

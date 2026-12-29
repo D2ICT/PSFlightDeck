@@ -37,7 +37,7 @@ Do not give the agent access to these:
 Read SKILL.md in the Get-YourModule folder and follow every step to build the module. Work only in that folder. Show me your plan before you write any code.
 ```
 
-**3. Check the plan.** The agent shows what it will build, its assumptions and the permissions. Correct what is wrong before you agree.
+**3. Check the plan.** The agent shows what it will build, its assumptions and the permissions. Correct what is wrong before you agree. It changes no files until then.
 
 **4. Run the tests when the agent asks.** Open PowerShell 7.6 in the module's folder, run this, and paste all the output into the chat:
 
@@ -60,6 +60,35 @@ No. SKILL.md has everything you need. Work only in the module's folder. If you c
 ```text
 Read SKILL.md in the Get-YourModule folder. Follow "When you change the module later". Work only in that folder. The change I want is: ...
 ```
+
+## Publish a finished module
+
+This is for people who can push to the GitHub repository. First run the module in a real tenant and check the report. `Draft` must be `$false`, and a changed module needs a new version.
+
+1. In the Flight Deck folder, add the module to the list of published files:
+
+   ```powershell
+   ./core/Update-HashFile.ps1
+   ```
+
+   It leaves out drafts, and adds every other module with a new version, not only yours. It stops and changes nothing if a file has CRLF line endings, or if a file changed but its version is already listed.
+
+2. Check what changed. You must see only the module, the README of its deck and `FILEHASHES.txt`:
+
+   ```powershell
+   git status
+   ```
+
+3. Commit and push. Change the deck and the message:
+
+   ```powershell
+   git add flightdecks/reports FILEHASHES.txt
+   git commit -m "Add Get-YourModule 1.0.0"
+   git pull --rebase
+   git push
+   ```
+
+GitHub can show the old list for up to 5 minutes. After that, a run shows `Checked files: Verified` in its log.
 
 ## Permissions and PowerShell modules
 

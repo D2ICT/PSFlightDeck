@@ -37,7 +37,10 @@ $failed = 0
 $plan = [Collections.Generic.List[object]]::new()
 foreach ($item in $items) {
     try {
-        if (!(Test-ModuleItem -Item $item)) {
+        $isCompliant = Test-ModuleItem -Item $item
+        # $null means that the data cannot answer the question. Such an item must never be changed.
+        if ($null -eq $isCompliant) { throw 'This item could not be checked, so it will not be changed.' }
+        if (!$isCompliant) {
             # EDIT 3: use the property that you change in place of value.
             $plan.Add([pscustomobject]@{ 'Item' = $item.displayName; 'Old value' = $item.value; 'New value' = $newValue; 'Result' = 'Would change'; Source = $item })
             Write-FlightDeckLog -LogPath $LogPath -Message "Preview: $($item.displayName). Current value: $($item.value). New value: $($plan[-1].'New value')"

@@ -20,7 +20,7 @@ BeforeAll {
             displayName       = $Name
             mail              = "$($Name.ToLower())@contoso.com"
             externalUserState = $State
-            createdDateTime   = $now.AddDays(-$AddedDaysAgo).ToString('o')
+            createdDateTime   = $null -eq $AddedDaysAgo ? $null : $now.AddDays(-$AddedDaysAgo).ToString('o')
             accountEnabled    = $Enabled
             signInActivity    = $null -eq $SignInDaysAgo ? $null : [pscustomobject]@{ lastSuccessfulSignInDateTime = $now.AddDays(-$SignInDaysAgo).ToString('o') }
         }
@@ -79,7 +79,7 @@ Describe 'Get-GuestUsers: runs' {
     It 'shows a compliant guest and the guests with a warning' {
         & $script -Tenant 'contoso.com' @paths -WhatIf
         $html = Get-Content $paths.ReportPath -Raw
-        $html | Should -Match '3 of 6 checked guests have a warning'
+        $html | Should -Match '3 of 6 guests have a warning'
         $html | Should -Match '<td[^>]*>Alex</td>(<td[^>]*>[^<]*</td>){6}<td[^>]*><span class="tag good">Compliant</span></td>'
         foreach ($name in 'Sam', 'Kim', 'Lee') {
             $html | Should -Match "<td[^>]*>$name</td>(<td[^>]*>[^<]*</td>){6}<td[^>]*><span class=`"tag bad`">Not compliant</span></td>"
@@ -112,8 +112,64 @@ Describe 'Get-GuestUsers: runs' {
         Should -Invoke New-FlightDeckReport -Times 1 -Exactly -ParameterFilter {
             $Finding -like 'Inactivity was not checked, so Compliant does not mean active.*' -and
             $Total['Inactive guests'] -eq 'Not available' -and
-            ($Row | Where-Object Name -EQ 'Kim').Result -eq 'Compliant' -and
+            ($Row | Where-Object Name -EQ 'Kim').Result -eq 'Not checked' -and
             ($Row | Where-Object Name -EQ 'Lee').Result -eq 'Not compliant'
+        }
+    }
+    It 'does not pass an enabled guest with no date added by default' {
+        Mock Get-FlightDeckGraphData {
+            New-Guest -Name 'Old' -AddedDaysAgo $null -SignInDaysAgo 120
+            New-Guest -Name 'Silent' -AddedDaysAgo $null
+            New-Guest -Name 'Waiting' -AddedDaysAgo $null -SignInDaysAgo 5 -State 'PendingAcceptance'
+            New-Guest -Name 'Recent' -AddedDaysAgo $null -SignInDaysAgo 5
+        }
+        Mock New-FlightDeckReport { }
+        & $script -Tenant 'contoso.com' @paths -WhatIf
+        Should -Invoke New-FlightDeckReport -Times 1 -Exactly -ParameterFilter {
+            ($Row | Where-Object Name -EQ 'Old').Result -eq 'Not compliant' -and
+            ($Row | Where-Object Name -EQ 'Silent').Result -eq 'Not checked' -and
+            ($Row | Where-Object Name -EQ 'Silent').Reason -eq 'No date added and no sign-in on record' -and
+            ($Row | Where-Object Name -EQ 'Waiting').Result -eq 'Not checked' -and
+            ($Row | Where-Object Name -EQ 'Waiting').Reason -eq 'Pending invitation has no date added' -and
+            ($Row | Where-Object Name -EQ 'Recent').Result -eq 'Compliant'
+        }
+    }
+    It 'shows Not checked for enabled guests with no warning when Graph refuses the sign-in dates' {
+        Mock Get-FlightDeckGraphData {
+            if ($Uri -like '*signInActivity*') { throw 'Authentication_RequestFromNonPremiumTenantOrB2CTenant' }
+            New-Guest -Name 'Newer' -AddedDaysAgo 5
+            New-Guest -Name 'Lee' -State 'PendingAcceptance' -AddedDaysAgo 45
+            New-Guest -Name 'Jo' -Enabled $false
+        }
+        Mock New-FlightDeckReport { }
+        & $script -Tenant 'contoso.com' @paths -WhatIf
+        Should -Invoke New-FlightDeckReport -Times 1 -Exactly -ParameterFilter {
+            ($Row | Where-Object Name -EQ 'Newer').Result -eq 'Not checked' -and
+            ($Row | Where-Object Name -EQ 'Lee').Result -eq 'Not compliant' -and
+            ($Row | Where-Object Name -EQ 'Jo').Result -eq 'Compliant'
+        }
+    }
+    It 'shows the number of guests that are not checked' {
+        Mock Get-FlightDeckGraphData {
+            New-Guest -Name 'Silent' -AddedDaysAgo $null
+            New-Guest -Name 'Alex' -SignInDaysAgo 5
+        }
+        Mock New-FlightDeckReport { }
+        & $script -Tenant 'contoso.com' @paths -WhatIf
+        Should -Invoke New-FlightDeckReport -Times 1 -Exactly -ParameterFilter {
+            $Finding -match 'Guests not checked: 1\.' -and ($Summary -join ' ') -match 'Guests with the result Not checked: 1\.'
+        }
+    }
+    It 'says that Graph refused the sign-in dates, not that there is no license' {
+        Mock Get-FlightDeckGraphData {
+            if ($Uri -like '*signInActivity*') { throw 'Authentication_RequestFromNonPremiumTenantOrB2CTenant' }
+            New-Guest -Name 'Kim'
+        }
+        Mock New-FlightDeckReport { }
+        & $script -Tenant 'contoso.com' @paths -WhatIf
+        Should -Invoke New-FlightDeckReport -Times 1 -Exactly -ParameterFilter {
+            $text = @($Finding) + @($Summary) + @($Note) -join ' '
+            $text -match 'Microsoft Graph refused the sign-in dates\. This usually means' -and $text -notmatch 'tenant has no'
         }
     }
     It 'stops when Graph refuses for another reason' {
@@ -130,6 +186,6 @@ Describe 'Get-GuestUsers: runs' {
         & $script -Tenant 'contoso.com' @paths -WhatIf
         $html = Get-Content $paths.ReportPath -Raw
         $html | Should -Match 'Broken'
-        $html | Should -Match 'Guests that could not be checked: 1'
+        $html | Should -Match 'Guests that failed with an error: 1'
     }
 }

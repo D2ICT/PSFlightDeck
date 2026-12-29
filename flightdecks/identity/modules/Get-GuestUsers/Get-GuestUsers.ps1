@@ -19,6 +19,7 @@ if (!$Tenant -or !$LogPath -or !$ReportPath -or !(Get-Command Write-FlightDeckLo
 . (Join-Path $PSScriptRoot 'functions/Get-ModuleItem.ps1')
 . (Join-Path $PSScriptRoot 'functions/Test-ModuleItem.ps1')
 . (Join-Path $PSScriptRoot 'functions/Get-GuestWarning.ps1')
+. (Join-Path $PSScriptRoot 'functions/Get-GuestGap.ps1')
 . (Join-Path $PSScriptRoot 'functions/ConvertTo-UtcDate.ps1')
 
 $usesSampleData = $false
@@ -28,7 +29,7 @@ Write-FlightDeckLog -LogPath $LogPath -Message 'Reading guest users'
 $signInAvailable = $true
 $items = @(Get-ModuleItem -SignInAvailable ([ref]$signInAvailable))
 Write-FlightDeckLog -LogPath $LogPath -Message "Found $($items.Count) items"
-if (!$signInAvailable) { Write-FlightDeckLog -LogPath $LogPath -Level Warning -Message 'Sign-in dates are not available. Inactivity was not checked.' }
+if (!$signInAvailable) { Write-FlightDeckLog -LogPath $LogPath -Level Warning -Message 'Microsoft Graph refused the sign-in dates. Inactivity was not checked.' }
 
 $now = [datetime]::UtcNow
 $checked = 0
@@ -38,9 +39,10 @@ $results = @(foreach ($item in $items) {
             $warnings = @(Get-GuestWarning -Item $item -SignInAvailable $signInAvailable -Now $now)
             $added = ConvertTo-UtcDate $item.createdDateTime
             $lastSignIn = $signInAvailable ? (ConvertTo-UtcDate $item.signInActivity.lastSuccessfulSignInDateTime) : $null
-            $reason = if ($warnings) { $warnings -join '; ' }
+            $reasons = @($warnings) + @(Get-GuestGap -Item $item -SignInAvailable $signInAvailable)
+            $result = Test-ModuleItem -Item $item -SignInAvailable $signInAvailable -Now $now
+            $reason = if ($reasons) { $reasons -join '; ' }
             elseif ($item.accountEnabled -eq $false) { 'Disabled, no warnings' }
-            elseif (!$signInAvailable) { 'Inactivity not checked' }
             else { 'None' }
             [pscustomobject]@{
                 'Name'                    = $item.displayName
@@ -50,9 +52,9 @@ $results = @(foreach ($item in $items) {
                 'Last successful sign-in' = !$signInAvailable ? 'Not available' : ($lastSignIn ? $lastSignIn.ToString('yyyy-MM-dd') : 'None recorded')
                 'Enabled'                 = $null -eq $item.accountEnabled ? 'Not available' : ($item.accountEnabled ? 'Yes' : 'No')
                 'Reason'                  = $reason
-                'Result'                  = (Test-ModuleItem -Item $item -SignInAvailable $signInAvailable -Now $now) ? 'Compliant' : 'Not compliant'
+                'Result'                  = $result
                 # Used for the sort order only. These are not columns.
-                SortWarning               = $warnings ? 0 : 1
+                SortResult                = @('Not compliant', 'Not checked', 'Compliant').IndexOf($result)
                 SortDate                  = $signInAvailable ? ($lastSignIn ?? [datetime]::MinValue) : ($added ?? [datetime]::MaxValue)
                 Inactive                  = [bool]($warnings -like 'No sign-in*')
                 LatePending               = [bool]($warnings -like 'Invitation pending*')
@@ -68,8 +70,8 @@ $results = @(foreach ($item in $items) {
     })
 if ($failed -and $failed -eq $items.Count) { throw 'Could not check any item. Read the log for the reason, then run the script again.' }
 
-# Warnings first. Then the oldest sign-in first, with no sign-in on record at the top.
-$rows = @($results | Sort-Object SortWarning, SortDate, Name)
+# Warnings first, then Not checked. In each group, the oldest sign-in first, with no sign-in on record at the top.
+$rows = @($results | Sort-Object SortResult, SortDate, Name)
 
 # Guest, enabled and invitation totals count every guest that was read. Warning figures come from the rows.
 $enabled = @($items | Where-Object { $_.accountEnabled -eq $true }).Count
@@ -77,8 +79,9 @@ $pending = @($items | Where-Object { $_.externalUserState -eq 'PendingAcceptance
 $notCompliant = @($rows | Where-Object Result -EQ 'Not compliant').Count
 $inactive = @($rows | Where-Object Inactive).Count
 $latePending = @($rows | Where-Object LatePending).Count
+$notChecked = @($rows | Where-Object Result -EQ 'Not checked').Count
 
-$finding = "$notCompliant of $($rows.Count) checked guests have a warning"
+$finding = "$notCompliant of $($rows.Count) guests have a warning. Guests not checked: $notChecked."
 if (!$signInAvailable) { $finding = "Inactivity was not checked, so Compliant does not mean active. $finding" }
 
 $report = @{
@@ -93,10 +96,11 @@ $report = @{
         'Invitations not accepted' = $pending
     }
     Summary    = @(
-        if (!$signInAvailable) { 'Sign-in dates are not available, because the tenant has no Entra ID P1 or P2 license.' }
+        if (!$signInAvailable) { 'Microsoft Graph refused the sign-in dates. This usually means that there is no Entra ID P1 or P2 license.' }
+        "Guests with the result Not checked: $notChecked. The Reason column says why."
         'Invitations not accepted counts every pending invitation. It includes new guests and disabled guests.'
         "An invitation warning applies only to an enabled guest who was added more than 30 days ago. Guests with this warning: $latePending."
-        if ($failed) { "Guests that could not be checked: $failed. They are not in the table." }
+        if ($failed) { "Guests that failed with an error: $failed. They are not in the table." }
     )
     Action     = @(
         if ($inactive) { 'Ask if each inactive guest still needs access. Remove a guest who does not.' }

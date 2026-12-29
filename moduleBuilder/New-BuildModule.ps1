@@ -60,8 +60,9 @@ Write-Host "`nDescribe it. Do not use tenant names, email addresses or customer 
 $answer.Title = Read-Answer 'Title (up to 50 characters)' -Check { param($text) Test-AnswerText $text -MaximumLength 50 }
 $answer.Description = Read-Answer 'Description (up to 200 characters)' -Check { param($text) Test-AnswerText $text -MaximumLength 200 }
 Write-Host 'Details: what it does, what it reports on and what it changes. Your agent builds from this, so be exact:'
-Write-Host '  - what each number must count, and how to sort each table'
-Write-Host '  - what needs a warning, and who to leave out, such as guests'
+Write-Host '  - what each number must count, and if it includes new and disabled accounts'
+Write-Host '  - what needs a warning, after how many days, and from which date to count'
+Write-Host '  - who to leave out, such as guests, and how to sort each table'
 Write-Host 'Example: List each license type with owned, used and unused licenses, most used first.'
 Write-Host 'Press Enter on an empty line to finish.'
 do {

@@ -16,7 +16,7 @@ Do not change or remove any guest.'
     Draft             = $false
     # What is still open. Remove each line when it is done. Draft must stay $true until the list is empty.
     ToDo              = @()
-    Version           = '1.0.0'
+    Version           = '1.0.1'
     Script            = 'Get-GuestUsers.ps1'
     Mode              = 'ReadOnly'
     ReadPermissions   = @('User.Read.All', 'AuditLog.Read.All')

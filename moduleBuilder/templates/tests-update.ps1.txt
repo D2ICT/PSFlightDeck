@@ -20,6 +20,9 @@ Describe '{{Name}}: rules' {
     It 'contains no email address or domain except contoso.com' {
         Get-ChildItem $modulePath -File -Recurse | ForEach-Object { Find-TenantDetail -Text (Get-Content $_.FullName -Raw) } | Should -BeNullOrEmpty
     }
+    It 'uses LF line endings' {
+        (Get-ChildItem $modulePath -File -Recurse | Where-Object { [IO.File]::ReadAllText($_.FullName).Contains("`r`n") }).Name | Should -BeNullOrEmpty -Because 'the module cannot be published with CRLF line endings'
+    }
     It 'uses no other module' {
         $code = (@(Get-Item $script) + @(Get-ChildItem (Join-Path $modulePath 'functions') -Filter *.ps1) | Get-Content -Raw) -join "`n"
         $code | Should -Not -Match 'flightdecks|modules[\\/]|\.\.[\\/]'
@@ -75,5 +78,5 @@ Describe '{{Name}}: runs' {
         Get-Content $paths.ReportPath -Raw | Should -Match '2 of 2 changes are confirmed'
         @(Get-FlightDeckFailedItem).Count | Should -Be 0
     }
-    # EDIT: add tests for: a compliant item, an item that is not compliant, one failed item, and each option.
+    # EDIT: add tests for: a compliant item, an item that is not compliant, one that cannot be checked, one failed item, each total, and each option.
 }

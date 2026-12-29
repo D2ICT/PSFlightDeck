@@ -36,7 +36,7 @@ This module is in the {{Deck}} deck. Start Flight Deck, open the module and clic
 | Pass with warnings | The script finished, but some items failed. The report lists them |
 | Fail | The script stopped. The run page says what happened and what to do |
 
-The report shows Compliant or Not compliant for each item.
+The report shows Compliant or Not compliant for each item. An item that cannot be checked is never shown as Compliant.
 
 ## About
 

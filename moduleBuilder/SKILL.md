@@ -68,7 +68,7 @@ Module folder: `flightdecks/{{Deck}}/modules/{{Name}}/`. Every path below starts
 
 | File | What you do |
 |---|---|
-| `config.psd1` | Set permissions, options, `ToDo`, `Version` and `Draft` |
+| `config.psd1` | Set permissions, options, `ToDo`, `Version` and `Draft`. Change it only after the user agrees with the plan |
 | `functions/Get-ModuleItem.ps1` | Read the real data |
 | `functions/Test-ModuleItem.ps1` | Check one item |
 <!-- update -->
@@ -82,6 +82,12 @@ Module folder: `flightdecks/{{Deck}}/modules/{{Name}}/`. Every path below starts
 - You can add more files to `functions/`. Do not add other folders.
 - Do not change `Invoke-Tests.ps1`.
 - Do not run `{{Name}}.ps1` directly. Flight Deck starts it, signs in, and gives it `$Tenant`, `$LogPath` and `$ReportPath`.
+- Save every file with LF line endings, not CRLF. A test checks this. If it fails, run this in the module's folder:
+
+  ```powershell
+  Get-ChildItem . -File -Recurse | ForEach-Object { [IO.File]::WriteAllText($_.FullName, [IO.File]::ReadAllText($_.FullName).Replace("`r`n", "`n")) }
+  ```
+
 - Each comment that starts with `# EDIT` marks a place to change. Remove the comment when that place is done.
 
 The module already runs, with invented sample data. You replace the sample one part at a time. Some tests can fail between steps 4 and 7, because the test data still belongs to the sample. All must pass at the end of step 7.
@@ -95,10 +101,10 @@ If you cannot run it, go on to step 2. You ask the user at the end of step 3.
 
 ## Step 2: Make a plan
 
-Do not write any code yet. Answer these questions in a few lines:
+Do not change any file in steps 2 and 3, not even `config.psd1`. Answer these questions in a few lines:
 
 1. What is one item? Example: one user.
-2. When is an item Compliant? Example: when it has a usage location.
+2. When is an item Compliant, and when can it not be checked? Example: Compliant when it has a usage location.
 3. Which columns does the report need? Example: User, Usage location, Result.
 4. Which second table does it need, if any? Example: users for each country.
 <!-- update -->
@@ -108,7 +114,9 @@ Do not write any code yet. Answer these questions in a few lines:
 Then list your assumptions: everything that "The job" does not say, and what you will do about it. Check these:
 
 - **Sort order:** which table, by which column, and highest or lowest first?
-- **Each count:** what exactly does it count? What if a value is missing, expired or higher than the total?
+- **Each count:** it must count everything that its name says, so that it matches the Microsoft admin center. Does it include new, disabled or expired items? What if a value is missing or higher than the total? A count of warnings is a different number. Give it its own name.
+- **Each time limit:** from which date does it count? Example: "after 30 days" can mean 30 days after the account was added.
+- **Missing data:** which fields can be empty, and what does an empty field prove? Show an item as `Not checked` when the data cannot answer the question. Never show it as Compliant.
 - **Warnings:** what needs a warning? Show it as Not compliant in `Result`, and as a sentence in `Summary` and `Action`. If the user needs a list of only those items, add a second table.
 - **Who is included:** guests, disabled accounts, shared mailboxes?
 
@@ -116,14 +124,14 @@ Keep the plan. You send it at the end of step 3.
 
 ## Step 3: Find the permissions
 
-The user may not know which permissions the module needs. This is your task. In this step, change only `config.psd1`.
+The user may not know which permissions the module needs. This is your task. In this step, only make a list for the plan. You save it in step 4, after the user agrees.
 
 1. Find the request that reads your data. This table has common ones. For others, search https://learn.microsoft.com/graph/api/overview for "list" and the item.
 
    | Data | Request | Read permission |
    |---|---|---|
    | Users and their assigned licences | `v1.0/users` | `User.Read.All` |
-   | Last sign-in of users (`signInActivity`, needs Entra ID P1) | `v1.0/users` | `User.Read.All` and `AuditLog.Read.All` |
+   | Last sign-in of users (`signInActivity`, needs Entra ID P1 or P2) | `v1.0/users` | `User.Read.All` and `AuditLog.Read.All` |
    | Groups and their members | `v1.0/groups`, `v1.0/groups/{id}/members` | `GroupMember.Read.All` |
    | Licences the tenant owns, and how many are used | `v1.0/subscribedSkus` | `LicenseAssignment.Read.All` |
    | Sign-in methods registered by users | `v1.0/reports/authenticationMethods/userRegistrationDetails` | `AuditLog.Read.All` |
@@ -132,30 +140,18 @@ The user may not know which permissions the module needs. This is your task. In 
    | Conditional Access policies | `v1.0/identity/conditionalAccess/policies` | `Policy.Read.All` |
 
 2. Open the Microsoft page of each request. Find the **Permissions** table and read the row **Delegated (work or school account)**. Do not use the row Application.
-3. For `ReadPermissions`, use the first permission in that row that has `.Read.` in its name and gives all the fields you need. Never put a `ReadWrite` permission there, even if the table lists it first.
+3. Search the rest of the page for each field you need, also in the notes and examples. A field can need one more permission or a license that the table does not name. Example: `signInActivity` needs `AuditLog.Read.All`, and only a note under an example says so.
+4. For `ReadPermissions`, use the first permission in that row that has `.Read.` in its name and gives all the fields you need. Never put a `ReadWrite` permission there, even if the table lists it first.
+   Some pages also name a broad permission, such as `Directory.Read.All`, to prevent a problem. Do not add it yourself. Tell the user in the plan what the page says and that the permission can read almost the whole directory. The user decides.
 <!-- update -->
    For `UpdatePermissions`, open the page of the request that makes the change, such as "Update user". Read the notes under the table too. Some properties need their own permission, and the first permission in the table can be for one property only.
 <!-- /update -->
-4. Write the result in `config.psd1`. Remove the starter permissions that you do not use:
+5. Look on the same page for the roles that the signed-in account needs. A permission is not enough on its own: the account also needs a role that can read the data. Global Reader is normal for Flight Deck. Tell the user if Global Reader is not in the list.
+6. Read what each field means on the Microsoft page, above all for counts, dates and statuses, and when it can be empty. Do not guess from the name.
+   For the last sign-in, use `lastSuccessfulSignInDateTime`. `lastSignInDateTime` also counts failed attempts. Microsoft records successful sign-ins only since December 2023, so an empty date does not prove that a user never signed in. Write `None recorded`, and explain it in `Note`.
+7. Keep the link to the Microsoft page of each permission. You can also put links to learn.microsoft.com in `README.md`. The tests allow them.
 
-   ```powershell
-   ReadPermissions   = @('User.Read.All')
-   ```
-
-5. `RequiredModules` needs `Microsoft.Graph.Authentication` for every request to Graph:
-
-   ```powershell
-   RequiredModules   = @(
-       @{ Name = 'Microsoft.Graph.Authentication'; Version = '2.41.1' }
-   )
-   ```
-
-6. Look on the same page for the roles that the signed-in account needs. A permission is not enough on its own: the account also needs a role that can read the data. Global Reader is normal for Flight Deck. Write the role in `README.md`, and tell the user if Global Reader is not in the list.
-7. Read what each field means on the Microsoft page, above all for counts and statuses. Do not guess from the name.
-8. Remove each line of `ToDo` that is done. When all are done, write `ToDo = @()`.
-9. Keep the link to the Microsoft page of each permission. You can also put links to learn.microsoft.com in `README.md`. The tests allow them.
-
-If you cannot open the Microsoft pages, leave the line in `ToDo` and tell the user. Do not guess a permission.
+If you cannot open the Microsoft pages, tell the user, and leave the line in `ToDo` in step 4. Do not guess a permission.
 
 **STOP 1.** Send the user one message with these parts, then wait:
 
@@ -164,10 +160,12 @@ Plan for {{Name}}
 One item: ...
 Compliant when: ...
 Not compliant when: ...
+Not checked when: ...
 Tables and columns: ...
 Sort order: ...
 My assumptions: ...
 Permissions, with a link for each: ...
+License and role needed: ...
 Is this correct?
 If I could not run the tests: Please run ./Invoke-Tests.ps1 in the module's folder and paste the output.
 ```
@@ -176,7 +174,25 @@ Go to step 4 when the user agrees with the plan and the tests passed. If the use
 
 ## Step 4: Read the real data
 
-Replace everything in `functions/Get-ModuleItem.ps1`. Keep the function name.
+First save what the user agreed to in `config.psd1`:
+
+- Write the permissions, and remove the starter permissions that you do not use:
+
+  ```powershell
+  ReadPermissions   = @('User.Read.All')
+  ```
+
+- Every request to Graph needs this PowerShell module:
+
+  ```powershell
+  RequiredModules   = @(
+      @{ Name = 'Microsoft.Graph.Authentication'; Version = '2.41.1' }
+  )
+  ```
+
+- Remove each line of `ToDo` that is done. When all are done, write `ToDo = @()`.
+
+Then replace everything in `functions/Get-ModuleItem.ps1`. Keep the function name.
 
 <!-- report -->
 ```powershell
@@ -203,9 +219,31 @@ Keep `-Id`. The script uses it to confirm each change.
 - `Get-FlightDeckGraphData` reads every page of a list. Do not write your own loop.
 - List each field you need in `$select`. Graph leaves out many fields if you do not ask for them, such as `accountEnabled` and `assignedLicenses`.
 - Keep `id` and `displayName`. The script uses them.
-- Not every request accepts `$top` or `$filter`. Read the page of the request.
+- Not every request accepts `$top` or `$filter`. Read the page of the request for the highest `$top`. For users it is 999, but only 500 when you select `signInActivity`.
 - Put text that contains `$select` in single quotes. In double quotes, write a backtick first.
 - Do not sign in or out, and do not use `Connect-MgGraph`.
+
+**If a field needs a license,** some tenants do not have it. Graph then refuses the whole request, and the module must still work:
+
+- `$_.Exception.Message` has only the status, such as `Forbidden`. The reason and Microsoft's error code are in `$_.ErrorDetails.Message`.
+- Find the error code on a Microsoft page. Catch only that code, and read the data again without the field. Every other error, such as a missing permission, must stop the run.
+- Mark the items, so that step 5 can return `$null` for them. A missing field is not enough to tell, because it can also be empty in a tenant with the license.
+- Say at the top of the report what was not checked. Do not say that the tenant has no license. Say that Graph refused the data, and which license it usually needs. The same error can appear in a tenant with the license.
+<!-- report -->
+
+```powershell
+# Every user with the last sign-in, or without it when Graph refuses that field.
+function Get-ModuleItem {
+    $uri = 'v1.0/users?$select=id,displayName'
+    try { return @(Get-FlightDeckGraphData -Uri "$uri,signInActivity&`$top=500") }
+    catch {
+        # Only the license error. Every other error must stop the run.
+        if ("$($_.ErrorDetails.Message)" -notmatch 'RequestFromNonPremiumTenantOrB2CTenant') { throw }
+        Get-FlightDeckGraphData -Uri "$uri&`$top=999" | Add-Member -NotePropertyName signInRefused -NotePropertyValue $true -PassThru
+    }
+}
+```
+<!-- /report -->
 
 **If you need a second list,** add one file for it, such as `functions/Get-License.ps1`, and load it at the top of `{{Name}}.ps1` next to the others:
 
@@ -217,7 +255,7 @@ Read a second list once, before the loop. Do not read it again for every item.
 
 ## Step 5: Check one item
 
-Replace the last line of the function in `functions/Test-ModuleItem.ps1`. It must return `$true` for Compliant and `$false` for Not compliant.
+Replace the last line of the function in `functions/Test-ModuleItem.ps1`. It must return `$true` for Compliant, `$false` for Not compliant, and `$null` when the data cannot answer the question.
 
 ```powershell
 function Test-ModuleItem {
@@ -226,6 +264,19 @@ function Test-ModuleItem {
     [bool]$Item.usageLocation
 }
 ```
+
+Here an empty field is the answer. In other checks it is not: without a date, you cannot say how old an item is. Before the check, return `$null` if a missing field could change the answer. Two examples in one line:
+
+```powershell
+    if ($Item.signInRefused -or !$Item.createdDateTime) { return $null }
+```
+
+<!-- report -->
+The script shows `$null` as `Not checked`, and counts it apart from Compliant and Not compliant.
+<!-- /report -->
+<!-- update -->
+The script records an item with `$null` as a failed item, and never changes it.
+<!-- /update -->
 <!-- update -->
 
 Then replace the example change in `functions/Update-ModuleItem.ps1`. Make one change to one item, inside the `ShouldProcess` check:
@@ -251,27 +302,30 @@ Open `{{Name}}.ps1` and change the places marked `# EDIT`. You can add lines for
 <!-- report -->
 **EDIT 1.** Set `$usesSampleData = $false`.
 
-**EDIT 2.** Change the columns. Keep `Result`:
+**EDIT 2.** Change the columns. Keep the `Result` line as it is:
 
 ```powershell
             [pscustomobject]@{
                 'User'           = $item.displayName
                 'Usage location' = $item.usageLocation ?? 'None'
-                'Result'         = (Test-ModuleItem -Item $item) ? 'Compliant' : 'Not compliant'
+                'Result'         = $null -eq $isCompliant ? 'Not checked' : ($isCompliant ? 'Compliant' : 'Not compliant')
             }
 ```
 
-**EDIT 3.** Write the report. `Column` must have the same names as the rows:
+**EDIT 3.** Write the report. `$items` is everything that was read. `$tested` is Compliant and Not compliant together. `$notChecked` is all the rest, with the failed items. `Column` must have the same names as the rows:
 
 ```powershell
-    Finding    = "$notCompliant of $($rows.Count) users have no usage location"
+    Finding    = "$notCompliant of $tested checked users have no usage location"
     Total      = [ordered]@{
         'Users found'   = $items.Count
-        'Users checked' = $rows.Count
-        'With location' = $rows.Count ? "$compliant ($(Format-Percentage -Part $compliant -Whole $rows.Count))" : 0
+        'With location' = $tested ? "$compliant ($(Format-Percentage -Part $compliant -Whole $tested))" : 0
         'No location'   = $notCompliant
+        'Not checked'   = $notChecked
     }
-    Summary    = @(if ($notCompliant) { 'The data does not say why these users have no usage location.' })
+    Summary    = @(
+        if ($notChecked) { "$notChecked of $($items.Count) users could not be checked. They are not counted as Compliant." }
+        if ($notCompliant) { 'The data does not say why these users have no usage location.' }
+    )
     Action     = @(if ($notCompliant) { 'Set a usage location for each user before you assign a licence.' })
     TableTitle = 'All users'
     Column     = 'User', 'Usage location', 'Result'
@@ -280,6 +334,8 @@ Open `{{Name}}.ps1` and change the places marked `# EDIT`. You can add lines for
     Source     = 'Microsoft Graph: users'
     SampleData = $usesSampleData
 ```
+
+If a whole check was not possible, such as every sign-in date, start `Finding` with that.
 
 **For a second table,** calculate it above `$report` and add a `Section`. It appears before the main table:
 
@@ -363,7 +419,7 @@ If you read more than one list, give each its own data:
     }
 ```
 
-Then add tests at the end of the last `Describe` block. Test the finding and at least one row of each table.
+Then add tests at the end of the last `Describe` block. Test the finding, each total and at least one row of each table.
 
 Write each cell as `<td[^>]*>` in a test. A column with only numbers gets `<td class="number">`, so a plain `<td>` does not match it.
 
@@ -372,9 +428,21 @@ Write each cell as `<td[^>]*>` in a test. A column with only numbers gets `<td c
     It 'reports the users without a usage location' {
         & $script -Tenant 'contoso.com' @paths -WhatIf
         $html = Get-Content $paths.ReportPath -Raw
-        $html | Should -Match '1 of 2 users have no usage location'
+        $html | Should -Match '1 of 2 checked users have no usage location'
         $html | Should -Match '<td[^>]*>Sam</td><td[^>]*>None</td><td[^>]*><span class="tag bad">Not compliant</span></td>'
         $html | Should -Match '<td[^>]*>Alex</td><td[^>]*>NZ</td><td[^>]*><span class="tag good">Compliant</span></td>'
+    }
+```
+
+To test the totals, replace the report function and check what the script gives it. If an item can fail, or cannot be checked, add one to the invented data. It must still be in the total:
+
+```powershell
+    It 'counts every user' {
+        Mock New-FlightDeckReport { }
+        & $script -Tenant 'contoso.com' @paths -WhatIf
+        Should -Invoke New-FlightDeckReport -Times 1 -Exactly -ParameterFilter {
+            $Total['Users found'] -eq 2 -and $Total['No location'] -eq 1 -and $Total['Not checked'] -eq 0
+        }
     }
 ```
 <!-- /report -->
@@ -411,6 +479,14 @@ Replace the test `previews, changes, then confirms each item`. The invented user
 Mock every command that changes something. A test must never reach a real tenant.
 <!-- /update -->
 
+- If you catch an error from Graph, test it with the real form. Put this in the mock. Also test that another error code stops the run:
+
+  ```powershell
+  $refusal = [Management.Automation.ErrorRecord]::new([Exception]::new('Forbidden'), 'Refused', 'InvalidOperation', $null)
+  $refusal.ErrorDetails = '{"error":{"code":"Authentication_RequestFromNonPremiumTenantOrB2CTenant"}}'
+  if ($Uri -like '*signInActivity*') { throw $refusal }
+  ```
+
 - Test each option once: `& $script -Tenant 'contoso.com' @paths -IncludeGuests -WhatIf`.
 - Use invented names only. For an email address, use `contoso.com`.
 - Do not delete or weaken a test to make it pass. Fix the module.
@@ -425,7 +501,8 @@ Mock every command that changes something. A test must never reach a real tenant
 - Every permission from `config.psd1`. Remove the ones that are not used.
 - The role that the account needs, such as Global Reader.
 - Each option, and what it does.
-- What Compliant and Not compliant mean in this module.
+- What Compliant, Not compliant and Not checked mean in this module.
+- The license that the data needs, if any.
 
 ## Step 9: Finish the module
 
@@ -465,9 +542,10 @@ Check each line. Do not say that the module is finished until all are true.
 
 - [ ] `Invoke-Tests.ps1` passes with `Draft = $false`, and you or the user saw the output.
 - [ ] The user agreed with the plan at STOP 1.
-- [ ] `ToDo` is empty, and each permission comes from a Microsoft page.
+- [ ] `ToDo` is empty, and each permission comes from a Microsoft page that you read to the end.
 - [ ] No sample data and no `# EDIT` comment is left.
-- [ ] There are tests for a compliant item, a not compliant item, no items, and each option.
+- [ ] No item is Compliant because its data is missing or was refused.
+- [ ] There are tests for a compliant item, a not compliant item, an item that cannot be checked if there can be one, each total, no items, and each option.
 <!-- update -->
 - [ ] A test covers preview, change and confirm, and nothing changes under `-WhatIf`.
 <!-- /update -->
@@ -482,14 +560,15 @@ Check each line. Do not say that the module is finished until all are true.
 | `This module cannot run` or `The ToDo list ... still has` | Finish the list, or set `Draft` back to `$true` |
 | `is not a read permission` | Move it out of `ReadPermissions`. Find the read permission in step 3 |
 | `was not started by Flight Deck` | You ran the module script directly. Run `Invoke-Tests.ps1` |
-| `Forbidden`, `403` or `Insufficient privileges` in a real run | The permission or the role is missing. Check step 3, and check that the account has a role such as Global Reader. A draft's permissions are not requested, so `Draft` must be `$false`. Then sign in again |
+| `Forbidden`, `403` or `Insufficient privileges` in a real run | The permission or the role is missing. Check step 3, and check that the account has a role such as Global Reader. A draft's permissions are not requested, so `Draft` must be `$false`. Then sign in again. If it is only one field, it can be a license. See step 4 |
 | A column is empty in a real run | Add the field to `$select` |
 | `$Id?` or `$select` disappears from a request | PowerShell read it as a variable. Write `$($Id)?` and `` `$select `` |
 | `contains no email address or domain` fails | Use `contoso.com` or remove the address. Links to Microsoft are allowed |
-| `Checked files: Not checked` in the log, or `hashVerified` is `false` in `run.json` | This is normal for a new module. Flight Deck compares files with a published list, and the module is not in it yet. Do not try to fix it |
+| `Checked files: Not listed` or `Not checked` in the log, or `hashVerified` is `false` in `run.json` | This is normal for a new module. Flight Deck compares files with a published list. `Not listed` means that the module is not in it yet, and `Not checked` that the list could not be read. Do not try to fix it |
 | `Checked files: Changed, risk accepted` in the log | The published module differs from this folder. This is normal while you work on a new version. If you changed nothing, tell the user |
 | `This account can make changes` in the log | The user signed in with an admin account. Recommend a Global Reader account. The module is not the cause |
 | `Pester 5.5 or later is not installed` | Run `Install-PSResource -Name Pester`, and answer `Y` when it asks about PSGallery |
+| `uses LF line endings` fails | Run the command in "Where you work" |
 | You cannot run PowerShell, or the tests cannot find `core/` | Ask the user to run the tests at each STOP. Do not ask for `core/` |
 | The same test still fails after three tries | Stop. Tell the user what you tried and show the error |
 
@@ -512,7 +591,7 @@ Flight Deck loads these before it starts your script. Do not load, copy or chang
 
 | Function | Parameters | What it does |
 |---|---|---|
-| `Get-FlightDeckGraphData` | `-Uri` | Reads from Microsoft Graph. A list comes back with every page, one item as one object. It stops with an error if Graph refuses |
+| `Get-FlightDeckGraphData` | `-Uri` | Reads from Microsoft Graph. A list comes back with every page, one item as one object. It stops with an error if Graph refuses. The reason is in `$_.ErrorDetails.Message` |
 | `Write-FlightDeckLog` | `-LogPath`, `-Message`, `-Level` | Adds a line to the log. Level is `Info` (the default), `Warning` or `Error` |
 | `Add-FlightDeckFailedItem` | `-LogPath`, `-Item`, `-Reason` | Records one item that failed, and logs it. The report lists it, and the run shows Pass with warnings |
 | `Format-Percentage` | `-Part`, `-Whole` | Gives a text such as `90.5%`, or `Not available` when Whole is 0 |
@@ -538,7 +617,7 @@ Flight Deck loads these before it starts your script. Do not load, copy or chang
 | `Applied` | `$true` or `$false` | Says that changes were made. Leave it as it is |
 <!-- /update -->
 
-An empty list hides its heading. The values `Compliant` and `Not compliant` get their colours automatically.
+An empty list hides its heading. The values `Compliant` and `Not compliant` get their colours automatically. `Not checked` has no colour.
 
 **Fields in `config.psd1`**
 
@@ -569,7 +648,7 @@ An empty list hides its heading. The values `Compliant` and `Not compliant` get 
 - Use ASD-STE100 Simplified Technical English: short sentences, active voice, one instruction in each sentence, and one word for one meaning.
 - Start with the finding. Then give what was not checked, the totals and the tables.
 - Check the data first: missing fields, dates that conflict and units that do not match. Show each gap, such as `None` or `Not available`. Do not guess.
-- Calculate every figure in the script, from the rows in the report. Keep figures exact: `4.6%`, not "about 5%".
+- Calculate every figure in the script, and never type one. Count a total from everything that was read. Count results from the rows. Items that failed are not in the rows, so say how many there are. Keep figures exact: `4.6%`, not "about 5%".
 - Name the source of the data in `Source`.
 - If the data does not give a cause, write "The data does not say why".
 - Match the length to the evidence. Do not pad a short finding.

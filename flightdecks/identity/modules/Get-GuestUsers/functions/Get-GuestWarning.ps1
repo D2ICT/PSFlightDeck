@@ -9,14 +9,15 @@ function Get-GuestWarning {
     if ($Item.accountEnabled -ne $true) { return }
 
     $added = ConvertTo-UtcDate $Item.createdDateTime
-    # Without a date added, the age of the guest is not known.
-    if (!$added) { return }
-    $age = ($Now - $added).TotalDays
+    # Without a date added, the age of the guest is not known. An old sign-in still gets a warning.
+    $age = $added ? ($Now - $added).TotalDays : $null
 
-    if ($SignInAvailable -and $age -gt 90) {
+    if ($SignInAvailable -and (!$added -or $age -gt 90)) {
         $lastSignIn = ConvertTo-UtcDate $Item.signInActivity.lastSuccessfulSignInDateTime
-        if (!$lastSignIn) { 'No sign-in on record' }
-        elseif (($Now - $lastSignIn).TotalDays -gt 90) { 'No sign-in in 90 days' }
+        if ($lastSignIn) {
+            if (($Now - $lastSignIn).TotalDays -gt 90) { 'No sign-in in 90 days' }
+        }
+        elseif ($added) { 'No sign-in on record' }
     }
-    if ($Item.externalUserState -eq 'PendingAcceptance' -and $age -gt 30) { 'Invitation pending over 30 days' }
+    if ($added -and $Item.externalUserState -eq 'PendingAcceptance' -and $age -gt 30) { 'Invitation pending over 30 days' }
 }
