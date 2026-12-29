@@ -47,12 +47,12 @@ function New-TenantBar {
             }
             'SigningIn' {
                 $target = $session.Tenant ? "<span class='fd-tenant'>$(ConvertTo-SafeHtml $session.Tenant)</span>" : ''
-                New-PodeWebRaw -Value "$target<span class='fd-access'><strong>Signing in.</strong> Finish in the Microsoft window. It may be behind this one.</span>"
+                New-PodeWebRaw -Value "$target<span class='fd-access'><strong>Waiting for Credentials.</strong> The sign-in window may be hidden behind this one.</span>"
                 New-PodeWebButton -Name 'Cancel' -Id 'cancel-sign-in' -Colour Light -ScriptBlock { Close-TenantSession -Session (Get-SharedItem 'session'); Reset-PodeWebPage }
                 New-PodeWebTimer -Id 'sign-in-timer' -Interval 2 -ScriptBlock { Watch-SignIn }
             }
             default {
-                New-PodeWebRaw -Value "<span class='fd-access'><strong>No tenant connected.</strong> Sign in with a Global Reader account to run a report.</span>"
+                New-PodeWebRaw -Value "<span class='fd-access'><strong>Not connected to a tenant.</strong> Sign in with a Global Reader account to access reports.</span>"
                 New-PodeWebButton -Name 'ReadOnly Login' -Id 'readonly-login' -ScriptBlock { (Get-SharedItem 'session').Pending = $null; Connect-Tenant }
                 New-PodeWebButton -Name 'Customer tenant' -Id 'customer-tenant' -Colour Light -ScriptBlock { Open-TenantDialog }
             }

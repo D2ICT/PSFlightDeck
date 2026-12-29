@@ -18,6 +18,18 @@ Find, review and run PowerShell scripts for Microsoft 365 from a local web page.
 
 Use a Global Reader account to sign in. Press Ctrl+C in PowerShell to stop.
 
+## Tested versions
+
+Core version 0.1.x is tested on these PowerShell modules:
+
+| Module | Version |
+|---|---|
+| Pode | 2.14.2 |
+| Pode.Web | 1.0.0-rc1 (prerelease) |
+| Microsoft.Graph.Authentication | 2.41.1 |
+
+The install commands are in [core/README.md](core/README.md).
+
 ## Folders
 
 | Folder | What it holds |

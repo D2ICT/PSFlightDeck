@@ -38,7 +38,7 @@ $session = New-TenantSession
 $published = Get-PublishedHash -Url $config.HashFileUrl
 $coreCheck = Get-CoreHashStatus -PublishedHash $published
 if ($coreCheck.Status -eq 'Changed') {
-    Write-Warning "Flight Deck's own files differ from the published version: $($coreCheck.Files -join ', '). Continue only if you know who changed them and why."
+    Write-Warning "Flight Deck's core files differ from the published version: $($coreCheck.Files -join ', '). Continue only if you know who changed them and why."
 }
 Write-Host "Flight Deck: http://localhost:$Port/?key=$key"
 Write-Host 'Press Ctrl+C to stop.'

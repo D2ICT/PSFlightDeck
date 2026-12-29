@@ -119,7 +119,7 @@ function Get-ModulePrefix {
 function Get-ModuleCategory { 'M365', 'AD', 'Azure', 'Tool' }
 
 function Test-ModuleName {
-    # Returns what is wrong with a module name, or nothing when it follows agents/RULES.md.
+    # Returns what is wrong with a module name, or nothing when the name is valid.
     param([AllowEmptyString()][string]$Name)
     $prefixes = @((Get-ModulePrefix).Keys)
     $prefix, $rest = $Name -split '-', 2
@@ -138,7 +138,7 @@ function Find-TenantDetail {
 }
 
 function Test-ModuleConfig {
-    # Returns the first problem found, or nothing when the config follows agents/RULES.md.
+    # Returns the first problem found, or nothing when the config is valid.
     param([hashtable]$Config, [string]$ModulePath)
     $name = Split-Path $ModulePath -Leaf
     $problem = Test-ModuleName -Name $name

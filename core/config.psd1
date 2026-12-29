@@ -1,6 +1,6 @@
 @{
     # Shown at the bottom of the left menu.
-    Version         = '0.1.1'
+    Version         = '0.1.4'
 
     # Where the published FILEHASHES.txt is. If it is empty or cannot be reached, every module shows "Not checked".
     HashFileUrl     = 'https://raw.githubusercontent.com/D2ICT/PSFlightDeck/main/FILEHASHES.txt'

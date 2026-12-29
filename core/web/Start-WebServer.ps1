@@ -74,7 +74,7 @@ Start-PodeServer -Threads 4 -ScriptBlock {
             $coreCheck = (Get-SharedItem 'published').Core
             if ($coreCheck.Status -eq 'Changed') {
                 $files = $coreCheck.Files -join ', '
-                New-PodeWebRaw -Value "<div class='fd-note fd-changed'><strong>Flight Deck's own files have been changed.</strong> They differ from the version published on GitHub. Continue only if you know who changed them and why.<br>$(ConvertTo-SafeHtml $files)</div>"
+                New-PodeWebRaw -Value "<div class='fd-note fd-changed'><strong>Flight Deck's core files have been changed.</strong> They differ from the version published on GitHub. Continue only if you know who changed them and why.<br>$(ConvertTo-SafeHtml $files)</div>"
             }
             $decks = @(Get-FlightDeck)
             foreach ($warning in $decks.Warning | Where-Object { $_ }) { New-PodeWebRaw -Value "<div class='fd-note fd-update'>$(ConvertTo-SafeHtml $warning)</div>" }
@@ -269,7 +269,7 @@ Start-PodeServer -Threads 4 -ScriptBlock {
         }
     }
 
-    # Updates page. Finding and installing updates is step 4 of agents/PLAN.md.
+    # Updates page. Finding and installing updates is not built yet.
     Add-PodeWebPage -Name 'Updates' -Path '/updates' -Icon 'update' -NoTitle -NoBreadcrumb -ScriptBlock {
         Invoke-PageContent {
             New-PodeWebRaw -Value "<h1 class='fd-h1'>Updates</h1><p class='fd-note fd-unlisted'>Updates are not built yet. They need Flight Deck to be published on GitHub first.</p>"

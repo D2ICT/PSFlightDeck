@@ -94,6 +94,23 @@ This follows [Microsoft's steps for one user](https://learn.microsoft.com/entra/
 
 People still see only what their own role allows.
 
+## Fix: modules are still listed as missing
+
+Flight Deck lists modules to install, but you installed them already.
+
+1. **Use the same Windows account.** The modules install for one account only. Each person who uses Flight Deck on the PC installs them once, in PowerShell 7. This does not need administrator rights.
+2. **If the installer says "already installed", install them again.** The installer can have a record of a module whose files are missing or incomplete. This can happen when OneDrive syncs your Documents folder between PCs. Run:
+
+   ```powershell
+   Install-PSResource -Name Pode -Version 2.14.2 -Reinstall
+   Install-PSResource -Name Pode.Web -Version 1.0.0-rc1 -Prerelease -Reinstall
+   Install-PSResource -Name Microsoft.Graph.Authentication -Version 2.41.1 -Reinstall
+   ```
+
+   Then start Flight Deck again.
+
+3. **If the problem comes back and OneDrive syncs your Documents folder, keep the modules on this PC.** In File Explorer, open Documents, then `PowerShell`. Right-click the `Modules` folder and click "Always keep on this device". Wait until OneDrive finishes syncing, then do step 2 again.
+
 ## Fix: "is not digitally signed"
 
 ```
@@ -130,8 +147,8 @@ Do not set `Bypass` for `CurrentUser` or `LocalMachine`. That turns the protecti
 
 | Problem | Fix |
 |---|---|
-| It lists modules to install | Repeat step 1 of Install in PowerShell 7 |
+| It lists modules to install | Do step 1 of Install in PowerShell 7. If they are still listed, see [modules are still listed as missing](#fix-modules-are-still-listed-as-missing) |
 | The address is already in use | Another copy is probably running. Stop it with Ctrl+C, or use another port: `./launch-FlightDeck.ps1 -Port 8081` |
 | The browser shows 403 | Use the full address printed in PowerShell, including `?key=`. The key changes at every start |
-| A red bar on Home says that Flight Deck's own files have been changed | Get a clean copy, unless you know who changed the files and why |
+| A red bar on Home says that Flight Deck's core files have been changed | Get a clean copy, unless you know who changed the files and why |
 | A yellow bar says the account can make changes | Close the session and sign in with a Global Reader account |
