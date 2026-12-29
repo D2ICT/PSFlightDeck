@@ -78,7 +78,6 @@ function Get-ConnectionWarning {
         'Azure' { 'Flight Deck cannot sign in to Azure yet, so this module cannot run.' }
         'Tool' { 'Every run still needs a connected tenant, even for a tool.' }
     }
-    if ($Answer.RequiredModules.Name -contains 'ExchangeOnlineManagement') { 'Flight Deck cannot sign in to Exchange Online yet, so this module cannot run.' }
 }
 
 function ConvertTo-PowerShellText {
