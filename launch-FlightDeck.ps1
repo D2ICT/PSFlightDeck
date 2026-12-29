@@ -39,13 +39,17 @@ $session = New-TenantSession
 $updateNotice = "$(Restore-InterruptedUpdate)"
 if ($updateNotice) { Write-Warning $updateNotice }
 
-# Compare core and this file with the published list before the pages start. A difference is only a warning, and Home shows it too.
+# Compare core, this file and the module builder with the published list before the pages start. A difference is only a warning, and Home shows it too.
 $published = Get-PublishedHash -Url $config.HashFileUrl
 $coreCheck = Get-CoreHashStatus -PublishedHash $published
 if ($coreCheck.Status -eq 'Changed') {
     Write-Warning "Flight Deck's core files differ from the published version: $($coreCheck.Files -join ', '). Continue only if you know who changed them and why."
 }
+$builderCheck = Get-ModuleBuilderHashStatus -PublishedHash $published
+if ($builderCheck.Status -eq 'Changed') {
+    Write-Warning "The module builder's files differ from the published version: $($builderCheck.Files -join ', '). Do not create modules with it unless you know who changed them and why."
+}
 Write-Host "Flight Deck: http://localhost:$Port/?key=$key"
 Write-Host 'Press Ctrl+C to stop.'
-try { & (Join-Path $core 'web/Start-WebServer.ps1') -Port $Port -Key $key -Session $session -Config $config -PublishedHash $published -CoreCheck $coreCheck -UpdateNotice $updateNotice -NoBrowser:$NoBrowser }
+try { & (Join-Path $core 'web/Start-WebServer.ps1') -Port $Port -Key $key -Session $session -Config $config -PublishedHash $published -CoreCheck $coreCheck -BuilderCheck $builderCheck -UpdateNotice $updateNotice -NoBrowser:$NoBrowser }
 finally { Close-TenantSession -Session $session }

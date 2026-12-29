@@ -1,7 +1,7 @@
 #Requires -Version 7.6
 <#
 .SYNOPSIS
-  Adds the hashes of core, the launcher and every published module to FILEHASHES.txt.
+  Adds the hashes of core, the launcher, the module builder and every published module to FILEHASHES.txt.
 .DESCRIPTION
   For maintainers. Run it after a change is reviewed. It never replaces a version that is already listed, so a changed
   file needs a new version first. Drafts are left out. If anything is wrong, nothing is written.
@@ -25,6 +25,9 @@ if ($listed.Count -ne $lineCount) { throw 'FILEHASHES.txt has a line that cannot
 
 $items = @([pscustomobject]@{ Name = 'core'; Path = $PSScriptRoot; Prefix = 'core/'; Version = (Get-FlightDeckConfig).Version })
 $problems = @()
+$builderVersion = Get-ModuleBuilderVersion
+if ($builderVersion) { $items += [pscustomobject]@{ Name = 'moduleBuilder'; Path = (Join-Path $root 'moduleBuilder'); Prefix = 'moduleBuilder/'; Version = $builderVersion } }
+else { $problems += 'moduleBuilder: config.psd1 has no version that can be read.' }
 foreach ($module in Get-FlightDeckModule) {
     if ($module.Draft) { Write-Host "Left out $($module.Name), because it is a draft."; continue }
     if ($module.Problem) { $problems += "$($module.Name): $($module.Problem)"; continue }

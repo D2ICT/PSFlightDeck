@@ -212,4 +212,30 @@ function Add-DeckReadmeRow {
     [IO.File]::WriteAllText($path, $text)
 }
 
+function Get-BuilderNotice {
+    # What to say about the builder's own files before the questions. It only informs, and never changes a file.
+    param([AllowNull()]$PublishedHash)
+    if (!$PublishedHash) { return 'GitHub cannot be reached, so this did not check for a newer module builder. You can continue.' }
+
+    $installed = Get-ModuleBuilderVersion
+    $newest = $PublishedHash | Where-Object { $_.Path -eq 'moduleBuilder/config.psd1' -and $_.Version -as [version] } | ForEach-Object { [version]$_.Version } | Sort-Object | Select-Object -Last 1
+    if ($newest -and (!$installed -or $newest -gt [version]$installed)) {
+        "Module builder $newest is available. You have $($installed ? $installed : 'an unknown version'). To get it, press Ctrl+C, close Flight Deck, then:"
+        if (Test-Path (Join-Path $script:FlightDeckRoot '.git')) {
+            '  1. In PowerShell, run these. They also get the newest core and modules:'
+            "       cd '$($script:FlightDeckRoot.Replace("'", "''"))'"
+            '       git pull'
+            '  2. Start the module builder again.'
+        }
+        else {
+            '  1. Download the ZIP file from https://github.com/D2ICT/PSFlightDeck and extract it to a new folder.'
+            '  2. Follow "If you have a copy without Git" in core/README.md, under Get a newer core.'
+            '  3. Start the module builder again.'
+        }
+        'Or continue with the version you have.'
+    }
+    $check = Get-ModuleBuilderHashStatus -PublishedHash $PublishedHash
+    if ($check.Status -eq 'Changed') { "The module builder's files differ from the published version: $($check.Files -join ', '). Continue only if you know who changed them and why." }
+}
+
 Export-ModuleMember -Function *

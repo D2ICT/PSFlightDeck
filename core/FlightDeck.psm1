@@ -251,6 +251,21 @@ function Get-CoreHashStatus {
     [pscustomobject]@{ Status = $different ? 'Changed' : 'Verified'; Files = $different }
 }
 
+function Get-ModuleBuilderVersion {
+    # Empty if the version is missing or cannot be read, so that a damaged file never stops Flight Deck.
+    try { $version = "$((Import-PowerShellDataFile (Join-Path $script:FlightDeckRoot 'moduleBuilder/config.psd1') -ErrorAction Stop).Version)" } catch { return '' }
+    $version -as [version] ? $version : ''
+}
+
+function Get-ModuleBuilderHashStatus {
+    # The module builder has its own version. Files has full paths, as for core. Flight Deck works without the builder.
+    param([AllowNull()]$PublishedHash)
+    $path = Join-Path $script:FlightDeckRoot 'moduleBuilder'
+    if (!(Test-Path $path)) { return [pscustomobject]@{ Status = 'Missing'; Files = @() } }
+    $check = Get-FolderHashStatus -Path $path -Prefix 'moduleBuilder/' -Version (Get-ModuleBuilderVersion) -PublishedHash $PublishedHash
+    [pscustomobject]@{ Status = $check.Status; Files = @($check.Files | ForEach-Object { "moduleBuilder/$_" }) }
+}
+
 #endregion
 
 #region Runs

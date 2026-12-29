@@ -12,6 +12,12 @@ Creates a new Flight Deck module with the correct folders, files and settings.
 3. Let an AI agent build the module. See [Prompt your AI agent](#prompt-your-ai-agent).
 4. Refresh the deck page to see it. The count in the menu updates when you restart Flight Deck.
 
+## Get a newer module builder
+
+When it starts, the module builder reads the list of published versions on GitHub. If a newer one is available, it shows how to get it: `git pull` for a Git clone, or the ZIP file for a copy without Git. It never replaces its own files, and you can continue with the version you have.
+
+It also says if its own files differ from the published version. Without internet access, it skips both checks and still works.
+
 ## Prompt your AI agent
 
 **1. Connect one folder only:** the new module's own folder, such as `flightdecks/reports/modules/Get-LicenseReport`. The builder shows the full path at the end.
@@ -76,7 +82,8 @@ A new module works from the start. It has a Draft label, runs in Flight Deck wit
 | File | What it does |
 |---|---|
 | `New-BuildModule.ps1` | Asks the questions |
-| `ModuleBuilder.psm1` | Checks the answers and creates the files |
+| `config.psd1` | The version of the module builder, and the lowest core version it works with |
+| `ModuleBuilder.psm1` | Checks the answers, looks for a newer version and creates the files |
 | `SKILL.md` | The template for the agent guide in every new module. Do not follow it here |
 | `templates/` | The other files that go into every new module |
 

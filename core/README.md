@@ -75,7 +75,7 @@ Flight Deck does not replace its own core. The Updates page says when a newer ve
 | `FlightDeck.psm1` | Finds decks and modules, checks files, records runs, and writes logs and reports |
 | `FlightDeck.Session.psm1` | Starts and controls the tenant session |
 | `FlightDeck.Updates.psm1` | Finds newer versions of modules on GitHub, checks them and installs them |
-| `Update-HashFile.ps1` | For maintainers. Adds core and the published modules to `FILEHASHES.txt` |
+| `Update-HashFile.ps1` | For maintainers. Adds core, the module builder and the published modules to `FILEHASHES.txt` |
 | `Start-TenantSession.ps1` | The separate process that signs in and runs modules |
 | `report-template.html` | The layout of every report. The tenant's logo comes from its Microsoft sign-in branding |
 | `web/` | The pages |
@@ -183,4 +183,5 @@ Do not set `Bypass` for `CurrentUser` or `LocalMachine`. That turns the protecti
 | The address is already in use | Another copy is probably running. Stop it with Ctrl+C, or use another port: `./launch-FlightDeck.ps1 -Port 8081` |
 | The browser shows 403 | Use the full address printed in PowerShell, including `?key=`. The key changes at every start |
 | A red bar on Home says that Flight Deck's core files have been changed | Get a clean copy, unless you know who changed the files and why |
+| A red bar on Home says that the module builder's files have been changed | Get a clean copy before you create a module, unless you know who changed the files and why. Your reports are not affected |
 | A yellow bar says the account can make changes | Close the session and sign in with a Global Reader account |

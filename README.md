@@ -21,7 +21,7 @@ Use a Global Reader account to sign in. Press Ctrl+C in PowerShell to stop.
 
 ## Tested versions
 
-Core version 0.2.x uses these PowerShell modules:
+Core version 0.3.x uses these PowerShell modules:
 
 | Module | Version |
 |---|---|

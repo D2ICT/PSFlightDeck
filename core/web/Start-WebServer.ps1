@@ -10,6 +10,7 @@ param(
     [Parameter(Mandatory)][hashtable]$Config,
     [AllowNull()]$PublishedHash,
     [Parameter(Mandatory)]$CoreCheck,
+    [Parameter(Mandatory)]$BuilderCheck,
     [AllowEmptyString()][string]$UpdateNotice,
     [switch]$NoBrowser
 )
@@ -22,7 +23,7 @@ Start-PodeServer -Threads 4 -ScriptBlock {
     New-PodeLogTerminalMethod | Enable-PodeErrorLogging
     Set-PodeState -Name 'session' -Value $Session | Out-Null
     Set-PodeState -Name 'config' -Value ([hashtable]::Synchronized($Config)) | Out-Null
-    Set-PodeState -Name 'published' -Value ([hashtable]::Synchronized(@{ Rows = $PublishedHash; Core = $CoreCheck })) | Out-Null
+    Set-PodeState -Name 'published' -Value ([hashtable]::Synchronized(@{ Rows = $PublishedHash; Core = $CoreCheck; Builder = $BuilderCheck })) | Out-Null
     Set-PodeState -Name 'updates' -Value (New-UpdateState) | Out-Null
 
     # Checking and installing run in the background, so that a slow answer from GitHub never blocks a page.
@@ -89,6 +90,11 @@ Start-PodeServer -Threads 4 -ScriptBlock {
             if ($coreCheck.Status -eq 'Changed') {
                 $files = $coreCheck.Files -join ', '
                 New-PodeWebRaw -Value "<div class='fd-note fd-changed'><strong>Flight Deck's core files have been changed.</strong> They differ from the version published on GitHub. Continue only if you know who changed them and why.<br>$(ConvertTo-SafeHtml $files)</div>"
+            }
+            $builderCheck = (Get-SharedItem 'published').Builder
+            if ($builderCheck.Status -eq 'Changed') {
+                $files = $builderCheck.Files -join ', '
+                New-PodeWebRaw -Value "<div class='fd-note fd-changed'><strong>The module builder's files have been changed.</strong> They differ from the version published on GitHub. Do not create modules with it unless you know who changed them and why.<br>$(ConvertTo-SafeHtml $files)</div>"
             }
             if ($UpdateNotice) { New-PodeWebRaw -Value "<div class='fd-note fd-update'>$(ConvertTo-SafeHtml $UpdateNotice)</div>" }
             $decks = @(Get-FlightDeck)

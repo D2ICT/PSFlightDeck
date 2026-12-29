@@ -5,6 +5,7 @@
 .DESCRIPTION
   Nothing is created until you confirm the summary at the end. Press Ctrl+C at any time to stop.
   It never replaces an existing module and never connects to a tenant.
+  It reads the list of published versions on GitHub, and says if a newer module builder is available. It sends nothing about you or your modules.
 .EXAMPLE
   ./moduleBuilder/New-BuildModule.ps1
 #>
@@ -13,6 +14,11 @@ param()
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '../core/FlightDeck.psm1') -Force
+$coreVersion = (Get-FlightDeckConfig).Version
+$needed = (Import-PowerShellDataFile (Join-Path $PSScriptRoot 'config.psd1')).MinimumCoreVersion
+if ([version]$coreVersion -lt [version]$needed) {
+    return Write-Host "This module builder needs core $needed or later, and you have $coreVersion. Follow Get a newer core in core/README.md." -ForegroundColor Yellow
+}
 Import-Module (Join-Path $PSScriptRoot 'ModuleBuilder.psm1') -Force
 
 function Read-Answer {
@@ -37,6 +43,8 @@ function Read-Choice {
 }
 
 Write-Host 'Create a Flight Deck module. Nothing is created until you confirm at the end.' -ForegroundColor Cyan
+$notice = @(Get-BuilderNotice -PublishedHash (Get-PublishedHash -Url (Get-FlightDeckConfig).HashFileUrl))
+if ($notice) { Write-Host "`n$($notice -join "`n")`n" -ForegroundColor Yellow }
 $answer = @{}
 
 $meaning = @{ Get = 'only reports'; Set = 'changes something that exists'; Add = 'adds something to an existing item'; New = 'creates something'; Remove = 'deletes something or takes it away' }
