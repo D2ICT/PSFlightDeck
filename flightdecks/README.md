@@ -76,8 +76,8 @@ This example is a report with one option:
 | Field | Required | Rule | Where it is used |
 |---|---|---|---|
 | `Title` | Yes | Up to 50 characters | The deck's page and the top of the module's page |
-| `Description` | Yes | Up to 200 characters | Below the title on the deck's page |
-| `Details` | Yes | What the module does, reports on and changes | The module's page |
+| `Description` | Yes | Up to 200 characters | The deck's page, and below the title on the module's page |
+| `Details` | Yes | What the module does, reports on and changes | The module's page, after the tech clicks Show details |
 | `Category` | Yes | `M365`, `AD`, `Azure` or `Tool`. M365 includes Entra and Exchange | Checked, but not shown on a page yet |
 | `Author` | Yes | A name or a company, not an email address. It is public | Checked, but not shown on a page yet |
 | `License` | Yes | Always `MIT` | Checked, but not shown on a page |

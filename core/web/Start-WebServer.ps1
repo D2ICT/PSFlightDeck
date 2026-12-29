@@ -180,7 +180,7 @@ Start-PodeServer -Threads 4 -ScriptBlock {
             $module = Get-FlightDeckModule -Name "$($WebEvent.Query['value'] -replace '[^A-Za-z0-9_-]')" | Select-Object -First 1
             if (!$module) { return New-PodeWebAlert -Type Warning -Value 'That module was not found.' }
             $deck = Get-FlightDeck | Where-Object Id -EQ $module.Deck
-            New-PodeWebRaw -Value "<a class='fd-back' href='/deck/$([uri]::EscapeDataString($module.Deck))'>Back to $(ConvertTo-SafeHtml $deck.Title)</a><h1 class='fd-h1'>$(ConvertTo-SafeHtml $module.Title)</h1><p class='fd-lead'>$((ConvertTo-SafeHtml $module.Details) -replace '\r?\n', '<br>')</p>"
+            New-PodeWebRaw -Value "<a class='fd-back' href='/deck/$([uri]::EscapeDataString($module.Deck))'>Back to $(ConvertTo-SafeHtml $deck.Title)</a><h1 class='fd-h1'>$(ConvertTo-SafeHtml $module.Title)</h1>$(Get-ModuleTextHtml $module)"
             if ($module.Draft) { New-PodeWebRaw -Value "<div class='fd-note fd-update'><strong>Draft.</strong> This module is not finished. Do not rely on its results. Its permissions are not requested at sign-in.$(if ($module.ToDo) { " Still to do:<ul>$(-join ($module.ToDo | ForEach-Object { "<li>$(ConvertTo-SafeHtml $_)</li>" }))</ul>" })</div>" }
             if ($module.Problem) { return New-PodeWebRaw -Value "<div class='fd-note fd-changed'><strong>This module cannot run.</strong> $(ConvertTo-SafeHtml $module.Problem)</div>" }
 

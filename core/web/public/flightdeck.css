@@ -6,6 +6,12 @@
 .fd-soft { color: var(--fd-soft); margin: 8px 0 0; max-width: 68ch; }
 .fd-lead { font-size: 16px; margin: 10px 0 0; max-width: 68ch; }
 .fd-label { font-weight: 600; font-size: 14px; }
+.fd-details { margin: 4px 0 0; max-width: 68ch; }
+.fd-details summary { width: fit-content; padding: 8px 0; color: var(--fd-blue); font-weight: 600; cursor: pointer; }
+.fd-details summary:hover { color: var(--fd-dark); }
+.fd-details summary:focus-visible { outline: 3px solid var(--fd-blue); outline-offset: 2px; }
+.fd-details p { margin: 4px 0 0; font-size: 16px; }
+.fd-details[open] .fd-show, .fd-details:not([open]) .fd-hide { display: none; }
 
 /* Buttons, badges and form fields */
 .btn { min-height: 44px; padding: 0 18px; border-radius: 8px; font-weight: 600; }

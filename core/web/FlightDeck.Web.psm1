@@ -596,6 +596,15 @@ function New-Breadcrumb {
     $item
 }
 
+function Get-ModuleTextHtml {
+    # The top of the module page: the short Description, with the full Details behind Show details. No link if Details adds nothing.
+    param([Parameter(Mandatory)]$Module)
+    "<p class='fd-lead'>$(ConvertTo-SafeHtml $Module.Description)</p>"
+    $details = "$($Module.Details)".Trim()
+    if (!$details -or $details -eq "$($Module.Description)".Trim()) { return }
+    "<details class='fd-details'><summary><span class='fd-show'>Show details</span><span class='fd-hide'>Hide details</span></summary><p>$((ConvertTo-SafeHtml $details) -replace '\r?\n', '<br>')</p></details>"
+}
+
 function Get-FactHtml {
     param([Collections.Specialized.OrderedDictionary]$Facts)
     "<dl class='fd-facts'>$(-join ($Facts.GetEnumerator() | ForEach-Object { "<div><dt>$(ConvertTo-SafeHtml $_.Key)</dt><dd>$(ConvertTo-SafeHtml $_.Value)</dd></div>" }))</dl>"
