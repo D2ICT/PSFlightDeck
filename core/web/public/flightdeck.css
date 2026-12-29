@@ -235,3 +235,25 @@ pre.code-block code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .modal .btn:focus { outline: 3px solid var(--fd-dark); outline-offset: 2px; }
 .modal-footer { gap: 10px; }
 #whats-new-title { display: block; margin-bottom: 10px; }
+
+/* Making changes: orange bar and buttons, the three steps, the next step, and the list to approve */
+#tenant-bar.fd-can-change { background: #fbe0c8; }
+.btn.fd-orange, .btn.fd-orange:hover, .btn.fd-orange:focus { background: #a63c06 !important; border-color: #a63c06 !important; color: #ffffff !important; }
+.fd-steps { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0; padding: 0; list-style: none; }
+.fd-steps li { flex: 1 1 200px; padding: 12px 16px; border-radius: 8px; background: var(--fd-grey); color: var(--fd-soft); }
+.fd-steps .fd-done { background: #dcefe4; color: #0c4a2f; }
+.fd-steps .fd-now { background: #dde4ec; color: var(--fd-ink); }
+.fd-steps strong { display: block; font-size: 16px; }
+.fd-steps span { font-size: 14px; }
+#next-step { border: 1px solid #6e7c85; border-radius: 9px; padding: 16px 18px; margin: 0; max-width: none; }
+#next-step > div { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; }
+#next-step > div > [pode-object='raw'] { flex: 1 1 320px; }
+#next-step strong { font-size: 17px; color: var(--fd-ink); }
+#next-step a.btn { display: inline-flex; align-items: center; }
+#sign-in .modal-body .btn { margin: 0 10px 10px 0; }
+#next-step p { margin: 4px 0 0; }
+.fd-below { margin: 14px 0 0; }
+.fd-changes { max-height: 340px; overflow: auto; margin-bottom: 14px; }
+.fd-changes table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.fd-changes th, .fd-changes td { padding: 9px 10px; border-bottom: 1px solid var(--fd-line); text-align: left; overflow-wrap: anywhere; }
+.fd-changes th { position: sticky; top: 0; background: var(--fd-grey); color: var(--fd-soft); }

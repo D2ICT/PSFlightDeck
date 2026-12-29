@@ -31,15 +31,15 @@ function Send-Message {
 }
 
 function Start-Work {
-    param([string]$Name, [scriptblock]$Script, [hashtable]$Parameters, [string]$RunPath)
+    param([string]$Name, [scriptblock]$Script, [hashtable]$Parameters, [string]$RunPath, [string]$Mode)
     $shell = [powershell]::Create()
     $shell.Runspace = $runspace
     [void]$shell.AddScript($Script.ToString()).AddParameters($Parameters)
-    @{ Name = $Name; Shell = $shell; Handle = $shell.BeginInvoke(); RunPath = $RunPath; StopTime = $null }
+    @{ Name = $Name; Shell = $shell; Handle = $shell.BeginInvoke(); RunPath = $RunPath; Mode = $Mode; StopTime = $null }
 }
 
 $connect = {
-    param([string]$Tenant, [string[]]$Scopes, [hashtable]$GraphModule)
+    param([string]$Tenant, [string]$TenantId, [string]$Access, [string[]]$Scopes, [hashtable]$GraphModule)
     $ErrorActionPreference = 'Stop'
     $install = "Install-PSResource -Name $($GraphModule.Name) -Version $($GraphModule.Version)"
     if (!(Get-Module -ListAvailable $GraphModule.Name | Where-Object Version -GE $GraphModule.Version)) { throw "$($GraphModule.Name) is not installed. In PowerShell, run: $install" }
@@ -53,6 +53,8 @@ $connect = {
     $domains = @($organisation.verifiedDomains | Where-Object { $_.name })
     if (!$domains) { throw 'This account does not belong to a Microsoft 365 tenant. Use a work account.' }
     if ($Tenant -and $Tenant -notin $domains.name) { throw "The sign-in was for a different tenant, not $Tenant." }
+    # A sign-in to make changes is locked to the tenant of the report, by its ID as well.
+    if ($TenantId -and $TenantId -ne $organisation.id) { throw "The sign-in was for a different tenant, not $Tenant." }
     Set-TenantBrand -Name "$($organisation.displayName)" -Logo "$(Get-TenantLogo -TenantId $organisation.id)"
     $context = Get-MgContext
     $missing = @($Scopes | Where-Object { $_ -notin $context.Scopes })
@@ -65,13 +67,16 @@ $connect = {
         '4a5d8f65-41da-4de4-8968-e035b65339cf' = 'Reports Reader'
     }
     $warning = ''
-    try {
-        $roles = @(Get-FlightDeckGraphData -Uri 'v1.0/me/transitiveMemberOf' | Where-Object '@odata.type' -EQ '#microsoft.graph.directoryRole')
-        if ($roles | Where-Object { !$_.roleTemplateId }) { throw 'The role details were not returned.' }
-        $changing = @($roles | Where-Object { !$readOnlyRoles.ContainsKey($_.roleTemplateId) } | ForEach-Object displayName | Sort-Object)
-        if ($changing) { $warning = "This account can make changes ($($changing -join ', ')). Use a Global Reader account for reports." }
+    # A session that makes changes needs an account that can, so there is nothing to warn about.
+    if ($Access -ne 'Change') {
+        try {
+            $roles = @(Get-FlightDeckGraphData -Uri 'v1.0/me/transitiveMemberOf' | Where-Object '@odata.type' -EQ '#microsoft.graph.directoryRole')
+            if ($roles | Where-Object { !$_.roleTemplateId }) { throw 'The role details were not returned.' }
+            $changing = @($roles | Where-Object { !$readOnlyRoles.ContainsKey($_.roleTemplateId) } | ForEach-Object displayName | Sort-Object)
+            if ($changing) { $warning = "This account can make changes ($($changing -join ', ')). Use a Global Reader account for reports." }
+        }
+        catch { $warning = 'Flight Deck could not check whether this account can make changes. Use a Global Reader account for reports.' }
     }
-    catch { $warning = 'Flight Deck could not check whether this account can make changes. Use a Global Reader account for reports.' }
     $main = @(@($domains | Where-Object isDefault) + $domains)[0].name
     @{
         Account = "$($context.Account)"; Tenant = $main; TenantId = "$($organisation.id)"; Domains = @($domains.name)
@@ -82,9 +87,10 @@ $connect = {
 
 $runModule = {
     # Returns Pass, Pass with warnings or Fail. The reason for a failure goes in the log.
-    param([string]$Script, [hashtable]$Parameters, [string]$LogPath, [object[]]$RequiredModules)
+    param([string]$Script, [hashtable]$Parameters, [string]$LogPath, [object[]]$RequiredModules, [string]$Mode, [object[]]$Approved)
     $ErrorActionPreference = 'Stop'
     Clear-FlightDeckFailedItem
+    Clear-FlightDeckChange
     foreach ($required in $RequiredModules) {
         if (!(Get-Module -ListAvailable $required.Name | Where-Object Version -GE $required.Version)) {
             Write-RunFailure -LogPath $LogPath -Happened "$($required.Name) $($required.Version) or later is not installed." -Action "In PowerShell, run: Install-PSResource -Name $($required.Name) -Version $($required.Version). Then run the module again."
@@ -99,9 +105,14 @@ $runModule = {
         if (!$loaded) { Import-Module $required.Name -MinimumVersion $required.Version }
     }
     $firstError = $null
-    # Every run is report-only: -WhatIf is always passed. Update tenant and Apply changes are not built yet.
+    # -WhatIf is always passed, unless the tech approved the changes of a preview. Only those changes can then be made.
+    $safety = @{ WhatIf = $true }
+    if ($Mode -eq 'Applied') {
+        Approve-FlightDeckChange -Change $Approved
+        $safety = @{ Confirm = $false }
+    }
     try {
-        & $Script @Parameters -WhatIf *>&1 | ForEach-Object {
+        & $Script @Parameters @safety *>&1 | ForEach-Object {
             $level = switch ($_) { { $_ -is [Management.Automation.ErrorRecord] } { 'Error'; break } { $_ -is [Management.Automation.WarningRecord] } { 'Warning'; break } default { 'Info' } }
             if ($level -eq 'Error' -and !$firstError) { $firstError = $_ }
             Write-FlightDeckLog -LogPath $LogPath -Level $level -Message "$_"
@@ -127,6 +138,12 @@ function Get-ErrorText {
     $exception.Message
 }
 
+function Get-PlannedChange {
+    $shell = [powershell]::Create()
+    $shell.Runspace = $runspace
+    try { $shell.AddCommand('Get-FlightDeckPlannedChange').Invoke() } finally { $shell.Dispose() }
+}
+
 function Complete-Work {
     param([hashtable]$Work)
     $failure = ''
@@ -144,7 +161,9 @@ function Complete-Work {
     elseif ($failure) { Write-RunFailure -LogPath $LogPath -Happened 'The script stopped unexpectedly.' -Detail $failure }
     if ($Work.StopTime -or $failure -or !$runResult) { $runResult = 'Fail' }
     Complete-FlightDeckRun -RunPath $Work.RunPath -RunResult $runResult
-    Send-Message @{ type = 'runDone' }
+    # The changes that a preview lists go back to Flight Deck, in memory only, so that the tech can approve them.
+    $changes = $Work.Mode -eq 'Preview' -and $runResult -ne 'Fail' ? @(Get-PlannedChange) : @()
+    Send-Message @{ type = 'runDone'; result = $runResult; changes = $changes }
     return $true
 }
 
@@ -157,12 +176,13 @@ while ($open) {
         $line = $next.Result
         if ($null -eq $line) { break }
         $next = $reader.ReadLineAsync()
-        $command = $line | ConvertFrom-Json -AsHashtable
+        # DateKind keeps a value that looks like a date as it was typed or read.
+        $command = $line | ConvertFrom-Json -AsHashtable -DateKind String
         switch ($command.action) {
-            'connect' { $work = Start-Work -Name 'connect' -Script $connect -Parameters @{ Tenant = $command.tenant; Scopes = $command.scopes; GraphModule = $command.graphModule } }
+            'connect' { $work = Start-Work -Name 'connect' -Script $connect -Parameters @{ Tenant = $command.tenant; TenantId = $command.tenantId; Access = $command.access; Scopes = $command.scopes; GraphModule = $command.graphModule } }
             'run' {
-                $parameters = @{ Script = $command.script; Parameters = $command.parameters; LogPath = (Join-Path $command.runPath 'log.txt'); RequiredModules = @($command.requiredModules) }
-                $work = Start-Work -Name 'run' -Script $runModule -Parameters $parameters -RunPath $command.runPath
+                $parameters = @{ Script = $command.script; Parameters = $command.parameters; LogPath = (Join-Path $command.runPath 'log.txt'); RequiredModules = @($command.requiredModules); Mode = $command.mode; Approved = @($command.approved) }
+                $work = Start-Work -Name 'run' -Script $runModule -Parameters $parameters -RunPath $command.runPath -Mode $command.mode
             }
             'stop' {
                 if ($work -and $work.Name -eq 'run' -and !$work.StopTime) {

@@ -45,7 +45,7 @@ Read SKILL.md in the Get-YourModule folder and follow every step to build the mo
 ./Invoke-Tests.ps1
 ```
 
-**5. Run the finished module.** Close the tenant session in Flight Deck, use ReadOnly Login again and run the report. Compare a few rows with the Microsoft admin center.
+**5. Run the finished module.** Close the tenant session in Flight Deck, sign in again and run the report. Compare a few rows with the Microsoft admin center. If the module makes changes, use a test tenant first, and follow the three steps on its page: Report, Preview, Apply changes.
 
 **If the agent asks for another folder,** say no and paste this:
 

@@ -32,10 +32,28 @@ Your browser opens by itself. Press Ctrl+C in PowerShell to stop. That also sign
 ## Run a report
 
 1. Open a module and click Run report.
-2. Click ReadOnly Login and sign in with a Global Reader account. Flight Deck opens the tenant that the account belongs to. If you use a partner or guest account, enter the customer's domain first. The Microsoft window can open behind your browser.
-3. The script starts by itself after you sign in. When it finishes, click Open report.
+2. Choose how to sign in. Both buttons sign in read-only, so use a Global Reader account. The Microsoft window can open behind your browser.
+   - **Tenant Login** opens the tenant that your account belongs to.
+   - **Delegated Access** is for a partner or guest account. Choose the customer, or type its domain.
+3. If this PC has not used the tenant before, check the name and click Yes, continue. Nothing runs before that.
+4. The script starts by itself. When it finishes, click Open report.
 
-You can also sign in first, with ReadOnly Login at the top of any page. Every module then uses that sign-in until you close the session.
+You can also sign in first, with the buttons at the top of any page. Every module then uses that sign-in until you close the session. It closes by itself after 60 minutes idle.
+
+## Make changes
+
+Some modules can make changes. Their page shows three steps. Use a test tenant first.
+
+1. **Report.** Run the report with your Global Reader account and read it. It changes nothing.
+2. **Preview.** On the page of the report, click Sign in to make changes and use an admin account. Check the tenant, then click Yes, run the preview. The script reads everything again and lists each change. It still changes nothing.
+3. **Apply changes.** Read the preview, click Apply changes, check the list, and type the tenant's domain to approve it. Flight Deck changes only what is on the list, and reads each item again to confirm it.
+
+- **The admin sign-in is for one module and one tenant.** The bar at the top is orange while it is open. It closes when the changes are finished, or after 15 minutes idle.
+- **You approve the whole list.** You cannot pick single items.
+- **An item that changed after the preview is skipped.** The report lists it. Run the report again to include it.
+- **Nothing is undone automatically.** The preview and the last report keep the old values.
+- **Flight Deck does not make changes** with a draft, or with a script that differs from the version on GitHub. With your own script it shows a notice first.
+- An admin may have to approve the extra permissions. See [Need admin approval](#fix-need-admin-approval).
 
 ## Update modules
 
@@ -71,7 +89,7 @@ Flight Deck does not replace its own core. The Updates page says when a newer ve
 
 | File | What it does |
 |---|---|
-| `config.psd1` | Core version, idle time, required modules, and the address of the published file hashes |
+| `config.psd1` | Core version, idle times, required modules, and the address of the published file hashes |
 | `FlightDeck.psm1` | Finds decks and modules, checks files, records runs, and writes logs and reports |
 | `FlightDeck.Session.psm1` | Starts and controls the tenant session |
 | `FlightDeck.Updates.psm1` | Finds newer versions of modules on GitHub, checks them and installs them |
@@ -84,7 +102,9 @@ Flight Deck does not replace its own core. The Updates page says when a newer ve
 
 Microsoft shows this the first time a Global Reader signs in to a tenant, because that role cannot approve permissions. The app is called Microsoft Graph Command Line Tools. A Global Administrator approves it once for each tenant, and again if a new module needs more permissions.
 
-Flight Deck needs `User.Read`, `RoleManagement.Read.Directory` and the `ReadPermissions` in each module's `config.psd1`.
+Flight Deck needs `User.Read`, `RoleManagement.Read.Directory` and the `ReadPermissions` in each module's `config.psd1`. The lists below cover the three published modules. If you add a module that needs more, add its permissions to `$scopes` and repeat the approval.
+
+If an admin account can sign in but the Global Reader cannot, the admin's approval probably covers only that admin.
 
 **For one account only (recommended)**
 
@@ -93,7 +113,7 @@ Flight Deck needs `User.Read`, `RoleManagement.Read.Directory` and the `ReadPerm
 
    ```powershell
    $user   = 'globalreader@contoso.com'
-   $scopes = 'openid', 'profile', 'offline_access', 'User.Read', 'User.Read.All', 'GroupMember.Read.All', 'RoleManagement.Read.Directory'
+   $scopes = 'openid', 'profile', 'offline_access', 'User.Read', 'User.Read.All', 'AuditLog.Read.All', 'GroupMember.Read.All', 'LicenseAssignment.Read.All', 'RoleManagement.Read.Directory'
 
    Connect-MgGraph -Scopes 'User.Read.All', 'Application.Read.All', 'DelegatedPermissionGrant.ReadWrite.All' -ContextScope Process -NoWelcome
 
@@ -113,17 +133,29 @@ Flight Deck needs `User.Read`, `RoleManagement.Read.Directory` and the `ReadPerm
    Disconnect-MgGraph | Out-Null
    ```
 
-3. Check that the last line lists every permission in `$scopes`. Wait a minute, then use ReadOnly Login again.
+3. Check that the last line lists every permission in `$scopes`. Wait a minute, then sign in again.
 
 This follows [Microsoft's steps for one user](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-consent-single-user).
 
 **For everyone in the tenant**
 
-1. Click "Have an admin account? Sign in with that account" and sign in as the Global Administrator.
-2. Read the list of permissions, tick "Consent on behalf of your organization" and accept.
-3. Flight Deck may now be signed in as the admin. Click Close session, then use ReadOnly Login with the Global Reader account.
+In a customer's tenant, ask the customer first. This approval covers every account there, although people still see only what their own role allows. [Microsoft warns](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent) that it can also remove approvals that this app already has for the whole tenant.
 
-People still see only what their own role allows.
+1. Click "Return to the application without granting consent".
+2. Change `$tenant`, then run this in PowerShell 7. It opens Microsoft's approval page:
+
+   ```powershell
+   $tenant = 'contoso.com'
+   $scopes = 'openid profile offline_access User.Read User.Read.All AuditLog.Read.All GroupMember.Read.All LicenseAssignment.Read.All RoleManagement.Read.Directory'
+
+   Start-Process ("https://login.microsoftonline.com/$tenant/v2.0/adminconsent?client_id=14d82eec-204b-4c2f-b7e8-296a70dab67e&redirect_uri=http://localhost&state=1&scope=" + [uri]::EscapeDataString($scopes))
+   ```
+
+3. Sign in as the Global Administrator. Check that the app is Microsoft Graph Command Line Tools and that every permission only reads, then click Accept.
+4. The browser then opens a `localhost` page that does not load. The approval worked if its address contains `admin_consent=True` and no `error`.
+5. Wait a minute, then sign in to Flight Deck with the Global Reader account.
+
+If the page shows an error, use Microsoft's sign-in window instead. Click "Have an admin account? Sign in with that account", sign in as the Global Administrator, tick "Consent on behalf of your organization" and accept. Flight Deck may then be signed in as the admin. Click Close session, then sign in with the Global Reader account.
 
 ## Fix: modules are still listed as missing
 

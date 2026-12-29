@@ -36,7 +36,7 @@ function Test-AnswerText {
 
 function Get-PermissionChoice {
     # The answers to the question about Microsoft Graph access. The starter permissions cover users and group members.
-    # ReadOnly Login already asks for the two read permissions, so a customer has nothing new to approve for them.
+    # Every sign-in already asks for the two read permissions, so a customer has nothing new to approve for them.
     param([Parameter(Mandatory)][string]$Mode)
     $read = 'User.Read.All', 'GroupMember.Read.All'
     $update = 'User.ReadWrite.All', 'GroupMember.ReadWrite.All'
@@ -79,7 +79,6 @@ function Get-ConnectionWarning {
         'Tool' { 'Every run still needs a connected tenant, even for a tool.' }
     }
     if ($Answer.RequiredModules.Name -contains 'ExchangeOnlineManagement') { 'Flight Deck cannot sign in to Exchange Online yet, so this module cannot run.' }
-    if ($Answer.Mode -eq 'Update') { 'Apply changes is not built yet, so this module can only show what it would change.' }
 }
 
 function ConvertTo-PowerShellText {
@@ -111,6 +110,8 @@ function ConvertTo-ConfigText {
         "    Mode              = $(ConvertTo-PowerShellText $Answer.Mode)"
         "    ReadPermissions   = $(& $list $Answer.ReadPermissions)"
         "    UpdatePermissions = $(& $list $Answer.UpdatePermissions)"
+        # Older versions of core do not have the approved list of changes.
+        if ($Answer.Mode -eq 'Update') { "    MinimumCoreVersion = '0.4.0'" }
         if ($required) { '    RequiredModules   = @('; $required; '    )' } else { '    RequiredModules   = @()' }
         if ($options) { '    Parameters        = @('; $options; '    )' } else { '    Parameters        = @()' }
         '}'
@@ -160,7 +161,7 @@ function New-FlightDeckModule {
         Author            = $Answer.Author
         SkillName         = ($Answer.Name.ToLowerInvariant() -replace '[_-]+', '-')
         SkillDescription  = (ConvertTo-Json "Build or change the Flight Deck module $($Answer.Name). $($Answer.Description)" -Compress)
-        ModeText          = $isUpdate ? 'Can make changes. Every run starts with -WhatIf, which only lists them.' : 'Report only. It must never change anything.'
+        ModeText          = $isUpdate ? 'Can make changes. Flight Deck runs it three times: a report, a preview and then the changes that the tech approves.' : 'Report only. It must never change anything.'
         ReadPermissions   = & $bullets @($Answer.ReadPermissions | Where-Object { $_ }) 'Not added yet.'
         UpdatePermissions = & $bullets @($Answer.UpdatePermissions | Where-Object { $_ }) ($isUpdate ? 'Not added yet.' : 'None.')
         RequiredModules   = & $bullets @($Answer.RequiredModules | Where-Object { $_ } | ForEach-Object { "$($_.Name) $($_.Version) or later" }) 'Not added yet.'

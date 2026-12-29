@@ -95,7 +95,22 @@ document.addEventListener('keydown', (e) => {
     e.target.click();
 });
 
+// Pode.Web puts the class of a dialog with a form on the form. The orange button and the focus below need it on the dialog.
+document.addEventListener('show.bs.modal', (e) => {
+    if (e.target.querySelector('form.fd-risk')) { e.target.classList.add('fd-risk'); }
+});
+
 // The changed script dialog opens with the focus on Do not run, so that pressing Enter by accident does not run the script.
 document.addEventListener('shown.bs.modal', (e) => {
     if (e.target.matches('.fd-risk')) { e.target.querySelector('.modal-footer [data-bs-dismiss]')?.focus(); }
 });
+
+// The tenant check opens by itself, stays open until it is answered, and "No" closes the session.
+// Without this script, nothing can run either: Flight Deck itself waits for the answer.
+new MutationObserver(() => {
+    const check = document.querySelector('#check-tenant.modal:not([data-opened])');
+    if (!check) { return; }
+    check.dataset.opened = 'yes';
+    bootstrap.Modal.getOrCreateInstance(check, { backdrop: 'static', keyboard: false }).show();
+    check.querySelector('.modal-footer [data-bs-dismiss]')?.addEventListener('click', () => document.getElementById('close-session')?.click());
+}).observe(document.documentElement, { childList: true, subtree: true });

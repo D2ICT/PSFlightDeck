@@ -11,6 +11,8 @@ BeforeAll {
     # Records any direct call to Graph.
     function Invoke-MgGraphRequest { param($Method, $Uri, $Body, $OutputType) }
     Mock Invoke-MgGraphRequest { }
+    # The check after a change waits for Microsoft. A test does not need to.
+    Mock Start-Sleep -ModuleName FlightDeck { }
     # EDIT: replace this with invented data that has the same fields as your real data. See step 7 in SKILL.md.
     Mock Get-FlightDeckGraphData { [pscustomobject]@{ id = '1'; displayName = 'Example item' } }
 }
@@ -43,11 +45,17 @@ Describe '{{Name}}: rules' {
         $code | Should -Match 'SupportsShouldProcess'
         $code | Should -Match '\.ShouldProcess\('
     }
+    It 'follows the approved list of changes' {
+        $code = Get-Content $script -Raw
+        foreach ($part in 'Add-FlightDeckChange', 'Get-FlightDeckMissingChange', "Result -ne 'Approved'") { $code | Should -Match $part }
+        (Import-PowerShellDataFile (Join-Path $modulePath 'config.psd1')).MinimumCoreVersion | Should -Not -BeNullOrEmpty
+    }
 }
 
 Describe '{{Name}}: runs' {
     BeforeEach {
         Clear-FlightDeckFailedItem
+        Clear-FlightDeckChange
         Remove-Item $paths.ReportPath -ErrorAction Ignore
     }
     It 'creates its report and changes nothing under -WhatIf' {
@@ -67,15 +75,26 @@ Describe '{{Name}}: runs' {
         $log | Should -Match 'Preview finished'
         $log | Should -Not -Match 'Changed: '
     }
+    It 'changes nothing without an approved preview' {
+        Mock Invoke-MgGraphRequest { throw 'Nothing was approved.' }
+        Remove-Item $paths.LogPath -ErrorAction Ignore
+        & $script -Tenant 'contoso.com' @paths -Confirm:$false
+        Get-Content $paths.LogPath -Raw | Should -Not -Match 'Changed: '
+        Approve-FlightDeckChange -Change @()
+        & $script -Tenant 'contoso.com' @paths -Confirm:$false
+        Get-Content $paths.LogPath -Raw | Should -Not -Match 'Changed: '
+    }
     It 'previews, changes, then confirms each item' {
         # This test makes the changes, so it runs only on the sample data.
         # When the module uses real commands, replace it with your own test. Mock every command that changes something.
         if ((Get-Content $script -Raw) -notmatch 'usesSampleData = \$true') { return Set-ItResult -Skipped -Because 'the module uses real commands. Write a test that mocks them' }
         Remove-Item $paths.LogPath -ErrorAction Ignore
+        & $script -Tenant 'contoso.com' @paths -WhatIf
+        Approve-FlightDeckChange
         & $script -Tenant 'contoso.com' @paths -Confirm:$false
         $log = Get-Content $paths.LogPath -Raw
-        $log | Should -Match '(?s)Preview: Sample User 1\. Current value: In Sample Group A.*Preview finished.*Changed: Sample User 1.*Confirmed: Sample User 1\. Current value: Not in Sample Group A'
-        Get-Content $paths.ReportPath -Raw | Should -Match '2 of 2 changes are confirmed'
+        $log | Should -Match '(?s)Preview: Sample User 1\. Current value: In Sample Group A.*Preview finished.*Approved: Sample User 1.*Changed: Sample User 1.*Confirmed: Sample User 1\. Current value: Not in Sample Group A'
+        Get-Content $paths.ReportPath -Raw | Should -Match '2 of 2 approved changes are confirmed'
         @(Get-FlightDeckFailedItem).Count | Should -Be 0
     }
     # EDIT: add tests for: a compliant item, an item that is not compliant, one that cannot be checked, one failed item, each total, and each option.

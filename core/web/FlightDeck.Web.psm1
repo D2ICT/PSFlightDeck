@@ -13,7 +13,7 @@ function Invoke-PageContent {
     $config = Get-SharedItem 'config'
     [Threading.Monitor]::Enter($config.SyncRoot)
     try {
-        Update-TenantSession -Session $session -IdleMinutes $config.IdleMinutes
+        Update-TenantSession -Session $session -IdleMinutes $config.IdleMinutes -ChangeIdleMinutes $config.ChangeIdleMinutes
         $session.LastActivity = Get-Date
         New-TenantBar
         & $Content
@@ -35,32 +35,40 @@ function Get-ActiveRunId {
 $script:NoTenantChosen = 'None'
 
 function New-TenantBar {
-    # At the top of every page: the connected tenant, or ReadOnly Login.
+    # At the top of every page: the connected tenant and its access, or the two buttons that sign in.
     $session = Get-SharedItem 'session'
-    $idle = (Get-SharedItem 'config').IdleMinutes
+    $config = Get-SharedItem 'config'
+    $canChange = $session.Access -eq 'Change'
+    $class = $session.Status -eq 'None' ? 'fd-disconnected' : ($canChange ? 'fd-can-change' : 'fd-connected')
     New-PodeWebContainer -Id 'tenant-bar' -NoBackground -Content @(
         switch ($session.Status) {
             'Connected' {
-                New-PodeWebRaw -Value "<span class='fd-tenant'>$(ConvertTo-SafeHtml $session.TenantName)</span><span class='fd-access'>$(ConvertTo-SafeHtml $session.Tenant). <strong>Read-only.</strong> Closes after $idle minutes idle.</span>"
-                New-PodeWebButton -Name 'Switch tenant' -Id 'switch-tenant' -Colour Light -ScriptBlock { Open-TenantDialog }
+                $access = $canChange ? 'Can make changes, in this module only.' : 'Read-only.'
+                $idle = $canChange ? $config.ChangeIdleMinutes : $config.IdleMinutes
+                New-PodeWebRaw -Value "<span class='fd-tenant'>$(ConvertTo-SafeHtml $session.TenantName)</span><span class='fd-access'>$(ConvertTo-SafeHtml $session.Tenant). <strong>$access</strong> $(ConvertTo-SafeHtml $session.Account). Closes after $idle minutes idle.</span>"
+                if (!$canChange) { New-PodeWebButton -Name 'Switch tenant' -Id 'switch-tenant' -Colour Light -ScriptBlock { Open-SignInDialog } }
                 New-PodeWebButton -Name 'Close session' -Id 'close-session' -Colour Light -ScriptBlock { Close-TenantSession -Session (Get-SharedItem 'session'); Reset-PodeWebPage }
             }
             'SigningIn' {
                 $target = $session.Tenant ? "<span class='fd-tenant'>$(ConvertTo-SafeHtml $session.Tenant)</span>" : ''
                 New-PodeWebRaw -Value "$target<span class='fd-access'><strong>Waiting for Credentials.</strong> The sign-in window may be hidden behind this one.</span>"
-                New-PodeWebButton -Name 'Cancel' -Id 'cancel-sign-in' -Colour Light -ScriptBlock { Close-TenantSession -Session (Get-SharedItem 'session'); Reset-PodeWebPage }
+                New-PodeWebButton -Name 'Cancel' -Id 'cancel-sign-in' -Colour Light -ScriptBlock {
+                    $session = Get-SharedItem 'session'
+                    Close-TenantSession -Session $session -KeepReport:($session.Access -eq 'Change')
+                    Reset-PodeWebPage
+                }
                 New-PodeWebTimer -Id 'sign-in-timer' -Interval 2 -ScriptBlock { Watch-SignIn }
             }
             default {
-                New-PodeWebRaw -Value "<span class='fd-access'><strong>Not connected to a tenant.</strong> Sign in with a Global Reader account to access reports.</span>"
-                New-PodeWebButton -Name 'ReadOnly Login' -Id 'readonly-login' -ScriptBlock { (Get-SharedItem 'session').Pending = $null; Connect-Tenant }
-                New-PodeWebButton -Name 'Customer tenant' -Id 'customer-tenant' -Colour Light -ScriptBlock { Open-TenantDialog }
+                New-PodeWebRaw -Value "<span class='fd-access'><strong>Not connected to a tenant.</strong> Both buttons sign in read-only. Use a Global Reader account.</span>"
+                New-PodeWebButton -Name 'Tenant Login' -Id 'tenant-login' -ScriptBlock { (Get-SharedItem 'session').Pending = $null; Connect-Tenant }
+                New-PodeWebButton -Name 'Delegated Access' -Id 'delegated-access' -ScriptBlock { (Get-SharedItem 'session').Pending = $null; Open-DelegatedDialog }
             }
         }
-    ) | Add-PodeWebClass -Value ($session.Status -eq 'None' ? 'fd-disconnected' : 'fd-connected')
-    if ($session.Status -eq 'Connected' -and $session.Warning) { New-PodeWebRaw -Value "<div class='fd-strip' role='status'>$(ConvertTo-SafeHtml $session.Warning) Flight Deck will still run report-only.</div>" }
+    ) | Add-PodeWebClass -Value $class
+    if ($session.Status -eq 'Connected' -and $session.Warning) { New-PodeWebRaw -Value "<div class='fd-strip' role='status'>$(ConvertTo-SafeHtml $session.Warning)$($canChange ? '' : ' Flight Deck will still run report-only.')</div>" }
     if ($session.Status -eq 'None' -and $session.Message) { New-PodeWebRaw -Value "<div class='fd-strip' role='status'>$(ConvertTo-SafeHtml $session.Message)</div>" }
-    if ($session.Status -eq 'Connected' -and $session.Pending.OtherTenant) {
+    if ($session.Status -eq 'Connected' -and $session.Checked -and $session.Pending.OtherTenant) {
         # New Run was used on a run for one tenant, but the tech signed in to another. Ask before running.
         New-PodeWebContainer -Id 'other-tenant' -NoBackground -Content @(
             New-PodeWebRaw -Value "<span>You signed in to $(ConvertTo-SafeHtml $session.Tenant), but the run you repeated was for $(ConvertTo-SafeHtml $session.Pending.OtherTenant). Nothing has run yet.</span>"
@@ -72,45 +80,93 @@ function New-TenantBar {
         ) | Add-PodeWebClass -Value 'fd-strip'
     }
 
-    $known = @(Get-FlightDeckRun | Select-Object -ExpandProperty Tenant -Unique | Sort-Object)
-    New-PodeWebModal -Name 'ReadOnly Login' -Id 'tenant-modal' -AsForm -SubmitText 'ReadOnly Login' -CloseText 'Cancel' -Content @(
-        New-PodeWebRaw -Value '<p>Sign in with a Global Reader account. Flight Deck opens the tenant that the account belongs to.</p><p>If you use a partner or guest account, enter the customer tenant below. Otherwise leave it empty.</p><p>Sign-in tokens stay in memory and are deleted when you close the session.</p>'
-        New-PodeWebSelect -Name 'Used' -DisplayName 'Customer tenants used before (optional)' -Options @(New-PodeWebOption -Name $script:NoTenantChosen; $known | ForEach-Object { New-PodeWebOption -Name (ConvertTo-SafeHtml $_) })
-        New-PodeWebTextbox -Name 'Domain' -Id 'tenant-domain' -DisplayName 'Or type a customer domain (optional)'
-    ) -ScriptBlock { Connect-Tenant -Domain $WebEvent.Data.Domain -Used $WebEvent.Data.Used }
+    if ($session.Status -eq 'Connected' -and !$session.Checked) { New-TenantCheckDialog }
+    if (!$canChange) {
+        # Opened by Run report, New Run and Switch tenant.
+        New-PodeWebModal -Name 'Sign in' -Id 'sign-in' -CloseText 'Cancel' -ButtonType Close -Content @(
+            New-PodeWebRaw -Value '<p>Both buttons sign in read-only. Use a Global Reader account.</p><p><strong>Tenant Login</strong> opens the tenant that your account belongs to. <strong>Delegated Access</strong> is for a partner or guest account, and asks for the customer.</p>'
+            New-PodeWebButton -Name 'Tenant Login' -Id 'dialog-tenant-login' -ScriptBlock { Connect-Tenant }
+            New-PodeWebButton -Name 'Delegated Access' -Id 'dialog-delegated-access' -ScriptBlock {
+                Hide-PodeWebModal -Id 'sign-in'
+                Open-DelegatedDialog
+            }
+        )
+        $known = @(Get-FlightDeckRun | Select-Object -ExpandProperty Tenant -Unique | Sort-Object)
+        New-PodeWebModal -Name 'Delegated Access' -Id 'delegated' -AsForm -SubmitText 'Sign in' -CloseText 'Cancel' -Content @(
+            New-PodeWebRaw -Value '<p>Use this when your account belongs to another tenant, such as a partner or guest account. Choose the customer, then sign in. The sign-in is read-only.</p><p>Sign-in tokens stay in memory and are deleted when you close the session.</p>'
+            New-PodeWebSelect -Name 'Used' -DisplayName 'Customer tenants used before' -Options @(New-PodeWebOption -Name $script:NoTenantChosen; $known | ForEach-Object { New-PodeWebOption -Name (ConvertTo-SafeHtml $_) })
+            New-PodeWebTextbox -Name 'Domain' -Id 'tenant-domain' -DisplayName 'Or type a customer domain'
+        ) -ScriptBlock { Connect-Customer -Domain $WebEvent.Data.Domain -Used $WebEvent.Data.Used }
+    }
 }
 
-function Open-TenantDialog {
+function New-TenantCheckDialog {
+    # Asks if this is the right tenant. flightdeck.js opens it by itself, and "No" there clicks Close session.
+    # Nothing can run before the answer, because Start-SessionRun refuses it.
+    $session = Get-SharedItem 'session'
+    $canChange = $session.Access -eq 'Change'
+    $facts = [ordered]@{ Tenant = $session.TenantName; Domain = $session.Tenant; Account = $session.Account; Access = $canChange ? 'Can make changes, in this module only' : 'Read-only' }
+    $text = $canChange ? 'The preview runs next, with -WhatIf. It changes nothing.' : 'This PC has not used this tenant before. Nothing has run yet.'
+    New-PodeWebModal -Name 'Is this the right tenant?' -Id 'check-tenant' -SubmitText ($canChange ? 'Yes, run the preview' : 'Yes, continue') -CloseText 'No, close session' -Content @(
+        New-PodeWebRaw -Value "$(Get-FactHtml $facts)<p class='fd-below'>$text</p>"
+    ) -ScriptBlock {
+        $session = Get-SharedItem 'session'
+        Confirm-SessionTenant -Session $session
+        Hide-PodeWebModal -Id 'check-tenant'
+        Resume-PendingRun
+    } | Add-PodeWebClass -Value ($canChange ? 'fd-risk' : 'fd-check-read')
+}
+
+function Open-SignInDialog {
     # Opened from the tenant bar, so there is no run waiting for the sign-in.
     (Get-SharedItem 'session').Pending = $null
-    Show-PodeWebModal -Id 'tenant-modal'
+    Show-PodeWebModal -Id 'sign-in'
 }
 
-function Connect-Tenant {
-    # With no domain, the account's own tenant opens. A partner or guest account needs the customer's domain.
+function Open-DelegatedDialog {
+    # Opening the dialog clears its boxes, so fill in the tenant of a repeated run afterwards.
+    Show-PodeWebModal -Id 'delegated'
+    $tenant = (Get-SharedItem 'session').Pending.Tenant
+    if ($tenant) { Update-PodeWebTextbox -Id 'tenant-domain' -Value $tenant }
+}
+
+function Connect-Customer {
+    # A partner or guest account needs the customer's domain. Without it, Microsoft would open the account's own tenant.
     param([string]$Domain, [string]$Used)
     if ($Used -eq $script:NoTenantChosen) { $Used = '' }
     $tenant = "$($Domain ? $Domain : $Used)".Trim().ToLowerInvariant()
-    if ($tenant -and $tenant -notmatch '^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)+$') { Show-PodeWebValidation -Name 'Domain' -Message 'Type a domain such as contoso.com'; return }
+    if (!$tenant) { return Show-PodeWebValidation -Name 'Domain' -Message 'Choose a customer, or type a domain such as contoso.com' }
+    if ($tenant -notmatch '^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)+$') { return Show-PodeWebValidation -Name 'Domain' -Message 'Type a domain such as contoso.com' }
+    Connect-Tenant -Tenant $tenant
+}
+
+function Connect-Tenant {
+    # Signs in read-only. With no tenant, the account's own tenant opens.
+    param([string]$Tenant)
     $config = Get-SharedItem 'config'
     # Ask once for what every module needs to read, so that the tech signs in only once.
     # Drafts are left out, so that a mistake in an unfinished module cannot stop the sign-in for all the others.
     $scopes = @(@($config.ReadPermissions) + @(Get-FlightDeckModule | Where-Object { !$_.Problem -and !$_.Draft } | ForEach-Object ReadPermissions) | Sort-Object -Unique)
-    Start-TenantSession -Session (Get-SharedItem 'session') -Tenant $tenant -Scopes $scopes -GraphModule ($config.RequiredModules | Where-Object Name -EQ 'Microsoft.Graph.Authentication')
-    Hide-PodeWebModal -Id 'tenant-modal'
+    Start-TenantSession -Session (Get-SharedItem 'session') -Tenant $Tenant -Scopes $scopes -GraphModule ($config.RequiredModules | Where-Object Name -EQ 'Microsoft.Graph.Authentication')
     Reset-PodeWebPage
 }
 
 function Watch-SignIn {
-    # Runs every 2 seconds while signing in. Starts the waiting run once the tenant is connected.
+    # Runs every 2 seconds while signing in. Starts the waiting run once the tenant is connected and checked.
     $session = Get-SharedItem 'session'
     Update-TenantSession -Session $session
     if ($session.Status -eq 'SigningIn') { return }
-    if ($session.Status -eq 'Connected' -and $session.Pending) {
-        $pending = $session.Pending
-        if ($pending.Tenant -and $pending.Tenant -notin $session.Domains) { $pending.OtherTenant = $pending.Tenant; return Reset-PodeWebPage }
-        if ((Get-ModuleCheck (Get-FlightDeckModule -Name $pending.Name)).Status -ne 'Changed') { return Invoke-NewRun -Name $pending.Name -Options $pending.Options }
-    }
+    if ($session.Status -eq 'Connected' -and $session.Checked) { return Resume-PendingRun }
+    Reset-PodeWebPage
+}
+
+function Resume-PendingRun {
+    # Starts the run that waited for the sign-in, or shows what must be answered first.
+    $session = Get-SharedItem 'session'
+    $pending = $session.Pending
+    if ($session.Status -ne 'Connected' -or !$pending) { return Reset-PodeWebPage }
+    if ($pending.Tenant -and $pending.Tenant -notin $session.Domains) { $pending.OtherTenant = $pending.Tenant; return Reset-PodeWebPage }
+    if ((Get-ModuleCheck (Get-FlightDeckModule -Name $pending.Name)).Status -ne 'Changed') { return Invoke-NewRun -Name $pending.Name -Options $pending.Options }
     Reset-PodeWebPage
 }
 
@@ -149,14 +205,18 @@ function Invoke-CheckedRun {
     if (!$module -or $module.Problem) { return Show-PodeWebToast -Title 'Cannot run' -Message 'This module is missing or its config has a problem.' }
     if ($session.Status -eq 'SigningIn') { return Show-PodeWebToast -Title 'Signing in' -Message 'Finish signing in first.' }
     $session.Pending = @{ Name = $Name; Options = $Options; Tenant = $LastTenant }
-    if ($session.Status -ne 'Connected') {
-        # Opening the dialog clears its boxes, so fill in the tenant afterwards.
-        Show-PodeWebModal -Id 'tenant-modal'
-        if ($LastTenant) { Update-PodeWebTextbox -Id 'tenant-domain' -Value $LastTenant }
-        return
+    if ($session.Status -ne 'Connected') { return Show-PodeWebModal -Id 'sign-in' }
+    if (!$session.Checked) { return Reset-PodeWebPage }
+    if ($session.Access -eq 'Change' -and $Name -ne $session.ChangeModule) {
+        $session.Pending = $null
+        return Show-PodeWebToast -Title 'Not in this session' -Message "This sign-in can only be used for $($session.ChangeModule). Click Close session, then sign in again."
     }
     if ($session.Run) { return Show-PodeWebToast -Title 'Already running' -Message 'Wait for the current script to finish, or stop it.' }
     $check = Get-ModuleCheck $module
+    if ($session.Access -eq 'Change') {
+        $problem = Get-ChangeProblem -Module $module -HashStatus $check
+        if ($problem) { return Show-PodeWebToast -Title 'Cannot run' -Message $problem }
+    }
     if ($check.Status -eq 'Changed' -and !$RiskAccepted) { return Show-PodeWebModal -Id "changed-$Name" }
     $run = Start-SessionRun -Session $session -Module $module -HashStatus $check -Options $Options -RiskAccepted:$RiskAccepted
     $session.Pending = $null
@@ -186,6 +246,136 @@ function Get-RunProgress {
     if (!$counts.Count) { return 10 }
     $done, $total = $counts[-1].Groups[1].Value, $counts[-1].Groups[2].Value
     [int][math]::Clamp(10 + 85 * [double]$done / [math]::Max(1, [double]$total), 10, 95)
+}
+
+#endregion
+
+#region Making changes
+
+function Get-StepHtml {
+    # The three steps of a module that makes changes. $Done is how many are finished.
+    param([int]$Done, [int]$Current)
+    $steps = @(
+        @{ Name = 'Report'; Text = 'Read-only account. Shows what is there now.' }
+        @{ Name = 'Preview'; Text = 'Admin account, with -WhatIf. Lists each change.' }
+        @{ Name = 'Apply changes'; Text = 'After you approve. Checks each change.' }
+    )
+    $items = foreach ($number in 1..3) {
+        $class = $number -le $Done ? 'fd-done' : ($number -eq $Current ? 'fd-now' : 'fd-later')
+        "<li class='$class'$($class -eq 'fd-now' ? " aria-current='step'" : '')><strong>$number. $($steps[$number - 1].Name)$($class -eq 'fd-done' ? ' (done)' : '')</strong><span>$($steps[$number - 1].Text)</span></li>"
+    }
+    "<ol class='fd-steps'>$(-join $items)</ol>"
+}
+
+function Get-RunStepHtml {
+    # The steps on the page of one run.
+    param([Parameter(Mandatory)]$Run)
+    $step = @{ Preview = 2; Applied = 3 }[$Run.Mode] ?? 1
+    $finished = $Run.Result -in 'Pass', 'Pass with warnings'
+    Get-StepHtml -Done ($finished ? $step : $step - 1) -Current ($finished ? $step + 1 : $step)
+}
+
+function New-NextStep {
+    # The box with the next step, on the page of the run that was just finished. Older runs have none.
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)]$Module)
+    $session = Get-SharedItem 'session'
+    if ($Run.Result -eq 'Running') { return }
+    if ($Run.Mode -eq 'Applied') {
+        $title, $text = switch ($Run.Result) {
+            'Pass' { 'The changes are finished', 'Each item was read again after its change. The report shows the old value, the new value and the result.' }
+            'Pass with warnings' { 'The run is finished, but some items need attention', 'The report shows which items were changed, and which were skipped or not confirmed. Nothing is undone automatically.' }
+            default { 'The run stopped', 'Some changes may have been made. Read the log, then run the report again to see what is there now. Nothing is undone automatically.' }
+        }
+        return New-NextStepBox -Title $title -Text $text -Button (New-PodeWebButton -Name 'Back to the module' -Id 'back-to-module' -Colour Light -Url "/module?value=$($Module.Name)")
+    }
+    $isPreview = $session.Preview -and $session.Preview.Id -eq $Run.Id
+    $isReport = !$isPreview -and $session.Access -eq 'Read' -and $session.Report -and $session.Report.Id -eq $Run.Id
+    if (!$isPreview -and !$isReport) { return }
+
+    $check = Get-ModuleCheck $Module
+    $problem = Get-ChangeProblem -Module $Module -HashStatus $check
+    if ($problem) { return New-NextStepBox -Title 'Changes are not possible' -Text $problem }
+    if ($isReport) {
+        New-NextStepBox -Title 'Next: preview the changes' -Text 'Read the report first. The preview needs an admin account. It still changes nothing.' -Button (
+            New-PodeWebButton -Name 'Sign in to make changes' -Id 'open-change-sign-in' -ScriptBlock { Show-PodeWebModal -Id 'change-sign-in' } | Add-PodeWebClass -Value 'fd-orange'
+        )
+        New-ChangeSignInDialog -Module $Module
+    }
+    elseif (!$session.Preview.Changes) { New-NextStepBox -Title 'There is nothing to apply' -Text 'Read the report. Then click Close session at the top.' }
+    else {
+        New-NextStepBox -Title 'Next: apply the changes' -Text 'Check each planned change in the report. Only the changes in this preview can be applied.' -Button (
+            New-PodeWebButton -Name 'Apply changes' -Id 'open-approval' -ScriptBlock { Show-PodeWebModal -Id 'approve' } | Add-PodeWebClass -Value 'fd-orange'
+        )
+        New-ApprovalDialog -HashStatus $check
+    }
+}
+
+function New-NextStepBox {
+    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Text, $Button)
+    New-PodeWebContainer -Id 'next-step' -NoBackground -Content @(
+        New-PodeWebRaw -Value "<div><strong>$(ConvertTo-SafeHtml $Title)</strong><p>$(ConvertTo-SafeHtml $Text)</p></div>"
+        if ($Button) { $Button }
+    )
+}
+
+function New-ChangeSignInDialog {
+    param([Parameter(Mandatory)]$Module)
+    $tenant = ConvertTo-SafeHtml (Get-SharedItem 'session').Report.Tenant
+    New-PodeWebModal -Name 'Sign in to make changes' -Id 'change-sign-in' -SubmitText 'Sign in to make changes' -CloseText 'Cancel' -Content @(
+        New-PodeWebRaw -Value "<p>Use an account that can make changes in <strong>$tenant</strong>. You do not choose the tenant again. A sign-in to any other tenant is refused.</p><p>This replaces your read-only sign-in and works for this module only. Nothing changes until you choose Apply changes.</p>$(Get-FactHtml ([ordered]@{ 'Extra access' = $Module.UpdatePermissions -join ', ' }))"
+    ) -ScriptBlock { Connect-ForChanges } | Add-PodeWebClass -Value 'fd-risk'
+}
+
+function Connect-ForChanges {
+    # Signs in again, with the permissions of the module that made the last report. The preview follows after the tenant check.
+    $session = Get-SharedItem 'session'
+    $config = Get-SharedItem 'config'
+    $report = $session.Report
+    $module = $report ? (Get-FlightDeckModule -Name $report.Module | Select-Object -First 1) : $null
+    if (!$module -or $module.Problem -or $session.Run) { return Reset-PodeWebPage }
+    if (Get-ChangeProblem -Module $module -HashStatus (Get-ModuleCheck $module)) { return Reset-PodeWebPage }
+    $scopes = @(@($config.ReadPermissions) + $module.ReadPermissions + $module.UpdatePermissions | Sort-Object -Unique)
+    $session.Pending = @{ Name = $module.Name; Options = $report.Options }
+    Start-TenantSession -Session $session -Scopes $scopes -GraphModule ($config.RequiredModules | Where-Object Name -EQ 'Microsoft.Graph.Authentication') -ChangeModule $module.Name
+    Reset-PodeWebPage
+}
+
+function New-ApprovalDialog {
+    # Lists every change of the preview. The tech types the tenant's domain to approve all of them.
+    param([Parameter(Mandatory)]$HashStatus)
+    $session = Get-SharedItem 'session'
+    $changes = $session.Preview.Changes
+    $rows = -join ($changes | ForEach-Object { "<tr><td>$(ConvertTo-SafeHtml $_.Item)</td><td>$(ConvertTo-SafeHtml $_.OldValue)</td><td>$(ConvertTo-SafeHtml $_.NewValue)</td></tr>" })
+    $notice = switch ($HashStatus.Status) {
+        'Unlisted' { "This script is not in the published list. It may be your own or a colleague's. Approve only if you know what it does." }
+        'Unavailable' { 'The published list could not be read, so the files were not compared with GitHub. Approve only if you know that they are correct.' }
+    }
+    # Pode.Web encodes a display name itself.
+    New-PodeWebModal -Name 'Approve changes' -DisplayName "Apply $($changes.Count) change$($changes.Count -eq 1 ? '' : 's') to $($session.TenantName)?" -Id 'approve' -Size Large -AsForm -SubmitText 'Apply changes' -CloseText 'Cancel' -Content @(
+        New-PodeWebRaw -Value "$($notice ? "<div class='fd-note fd-update'>$notice</div>" : '')<div class='fd-changes'><table><thead><tr><th scope='col'>Item</th><th scope='col'>Now</th><th scope='col'>After</th></tr></thead><tbody>$rows</tbody></table></div><p>If an item changed after the preview, it is skipped and listed in the report. Nothing is undone automatically.</p>"
+        New-PodeWebTextbox -Name 'Approval' -Id 'approval' -DisplayName "Type $($session.Tenant) to approve"
+    ) -ScriptBlock { Invoke-ApprovedRun -Approval $WebEvent.Data.Approval } | Add-PodeWebClass -Value 'fd-risk'
+}
+
+function Invoke-ApprovedRun {
+    # Starts the run that makes the approved changes.
+    param([string]$Approval)
+    $session = Get-SharedItem 'session'
+    Update-TenantSession -Session $session
+    # The same lock as in Invoke-NewRun, so that the files checked here are the files that run.
+    [Threading.Monitor]::Enter($session.SyncRoot)
+    try {
+        if ($session.Status -ne 'Connected' -or !$session.Preview) { return Reset-PodeWebPage }
+        if ($Approval.Trim() -ne $session.Tenant) { return Show-PodeWebValidation -Name 'Approval' -Message "Type $(ConvertTo-SafeHtml $session.Tenant)" }
+        $module = Get-FlightDeckModule -Name $session.ChangeModule | Select-Object -First 1
+        try {
+            if (!$module -or $module.Problem) { throw 'This module is missing or its config has a problem.' }
+            $run = Start-SessionRun -Session $session -Module $module -HashStatus (Get-ModuleCheck $module) -Apply -Approval $Approval
+        }
+        catch { return Show-PodeWebToast -Title 'Nothing was changed' -Message $_.Exception.Message }
+        Move-PodeWebUrl -Url (Get-RunUrl $run.Id)
+    }
+    finally { [Threading.Monitor]::Exit($session.SyncRoot) }
 }
 
 #endregion

@@ -105,6 +105,7 @@ function Get-FlightDeckModule {
                 UpdatePermissions = @($ModuleConfig.UpdatePermissions | Where-Object { $_ })
                 RequiredModules   = @($ModuleConfig.RequiredModules | Where-Object { $_ })
                 Parameters        = @($ModuleConfig.Parameters | Where-Object { $_ })
+                MinimumCore       = "$($ModuleConfig.MinimumCoreVersion)"
                 Problem           = $problem
             }
         }
@@ -272,7 +273,7 @@ function Get-ModuleBuilderHashStatus {
 
 function New-FlightDeckRun {
     # Creates outputs/<module>/<tenant>/<yyyyMMddHHmm>/ with a run.json that has no result yet.
-    param([Parameter(Mandatory)]$Module, [Parameter(Mandatory)][string]$Tenant, [bool]$HashVerified)
+    param([Parameter(Mandatory)]$Module, [Parameter(Mandatory)][string]$Tenant, [bool]$HashVerified, [ValidateSet('ReportOnly', 'Preview', 'Applied')][string]$Mode = 'ReportOnly')
     $moduleFolder = Join-Path $script:OutputRoot $Module.Name
     $TenantFolder = $Tenant.Split('.')[0]
     # Two tenants can share a short name, such as contoso.com and contoso.net. The second one uses its full domain.
@@ -285,7 +286,7 @@ function New-FlightDeckRun {
     while (Test-Path (Join-Path $moduleFolder $TenantFolder $RunId)) { $RunId = "$stamp-$number"; $number++ }
     $RunPath = Join-Path $moduleFolder $TenantFolder $RunId
     [void][IO.Directory]::CreateDirectory($RunPath)
-    $record = [ordered]@{ tenant = $Tenant; result = $null; version = $Module.Version; mode = 'ReportOnly'; hashVerified = $HashVerified }
+    $record = [ordered]@{ tenant = $Tenant; result = $null; version = $Module.Version; mode = $Mode; hashVerified = $HashVerified }
     Write-SharedFile -Path (Join-Path $RunPath 'run.json') -Text ($record | ConvertTo-Json)
     [pscustomobject]@{ Id = "$($Module.Name)/$TenantFolder/$RunId"; Path = $RunPath }
 }
@@ -436,6 +437,98 @@ function Get-FlightDeckFailedItem { $script:FailedItem.ToArray() }
 
 # core/ calls this before each run, because one session runs many modules.
 function Clear-FlightDeckFailedItem { $script:FailedItem.Clear() }
+
+# The changes that a module plans, and the ones that the tech approved. Both are kept in memory only.
+# $script:Approved is $null unless the tech approved a preview, and then nothing outside that list can be changed.
+$script:Planned = [Collections.Generic.List[object]]::new()
+$script:Approved = $null
+
+function Add-FlightDeckChange {
+    <#
+    .SYNOPSIS
+      Records one planned change, logs its current value, and returns the text for the Result column.
+    .DESCRIPTION
+      The text is 'Would change' until the tech approves the preview. After that it is 'Approved' only when the item was in
+      the preview with the same values. A script must change an item only when the text is 'Approved'.
+      Id must be different for each change. If one item can have two changes, use both IDs, such as "$($user.id)/$($group.id)".
+    .EXAMPLE
+      $result = Add-FlightDeckChange -LogPath $LogPath -Id $user.id -Item $user.displayName -OldValue $user.usageLocation -NewValue 'NZ'
+    #>
+    param(
+        [Parameter(Mandatory)][string]$LogPath,
+        [Parameter(Mandatory)][string]$Id,
+        [Parameter(Mandatory)][string]$Item,
+        [Parameter(Mandatory)][AllowNull()][AllowEmptyString()][string]$OldValue,
+        [Parameter(Mandatory)][AllowNull()][AllowEmptyString()][string]$NewValue
+    )
+    if ($script:Planned.Id -ccontains $Id) { throw "Two planned changes have the same ID, $Id. Each change needs its own ID." }
+    $script:Planned.Add([pscustomobject]@{ Id = $Id; Item = $Item; OldValue = $OldValue; NewValue = $NewValue })
+    $values = "$Item. Current value: $OldValue. New value: $NewValue"
+    if ($null -eq $script:Approved) {
+        Write-FlightDeckLog -LogPath $LogPath -Message "Preview: $values"
+        return 'Would change'
+    }
+    $match = $script:Approved | Where-Object Id -CEQ $Id
+    if (!$match) {
+        Write-FlightDeckLog -LogPath $LogPath -Message "Skipped, because it was not in the preview: $values"
+        return 'Skipped: not in the preview'
+    }
+    if ($match.OldValue -cne $OldValue -or $match.NewValue -cne $NewValue) {
+        Add-FlightDeckFailedItem -LogPath $LogPath -Item $Item -Reason "It changed after the preview, so it was skipped. Value in the preview: $($match.OldValue). Current value: $OldValue."
+        return 'Skipped: changed after the preview'
+    }
+    Write-FlightDeckLog -LogPath $LogPath -Message "Approved: $values"
+    'Approved'
+}
+
+function Get-FlightDeckMissingChange {
+    <#
+    .SYNOPSIS
+      Returns the approved changes that this run did not plan again, because the item changed or is gone. Records each one as a failed item.
+    .EXAMPLE
+      foreach ($missing in Get-FlightDeckMissingChange -LogPath $LogPath) { $missing.Item }
+    #>
+    param([Parameter(Mandatory)][string]$LogPath)
+    foreach ($change in $script:Approved | Where-Object { $_ -and $script:Planned.Id -cnotcontains $_.Id }) {
+        Add-FlightDeckFailedItem -LogPath $LogPath -Item $change.Item -Reason 'It changed after the preview, or it is gone, so it was skipped.'
+        $change
+    }
+}
+
+function Wait-FlightDeckChange {
+    <#
+    .SYNOPSIS
+      Reads an item again until its change shows. Microsoft can take some seconds to show a change.
+    .DESCRIPTION
+      Returns what Read gave when Test was $true. If the change does not show in 30 seconds, it stops with an error.
+    .EXAMPLE
+      $after = Wait-FlightDeckChange -Read { Get-ModuleItem -Id $id } -Test { param($Item) Test-ModuleItem -Item $Item }
+    #>
+    param([Parameter(Mandatory)][scriptblock]$Read, [Parameter(Mandatory)][scriptblock]$Test)
+    foreach ($wait in 0, 1, 2, 4, 8, 15) {
+        if ($wait) { Start-Sleep -Seconds $wait }
+        $problem = ''
+        try {
+            $current = & $Read
+            if ((& $Test $current) -eq $true) { return $current }
+        }
+        # A new or removed item can give an error for a moment too.
+        catch { $problem = " The last check failed: $($_.Exception.Message)" }
+    }
+    throw "The change was sent, but a new check did not confirm it.$problem"
+}
+
+# core/ calls these three. A module never approves its own changes. Its tests can.
+function Clear-FlightDeckChange { $script:Planned.Clear(); $script:Approved = $null }
+
+function Get-FlightDeckPlannedChange { $script:Planned.ToArray() }
+
+function Approve-FlightDeckChange {
+    # Approves the given changes. Without any, it approves the preview that just ran, which is for tests.
+    param([AllowEmptyCollection()][object[]]$Change = $script:Planned.ToArray())
+    $script:Approved = @($Change)
+    $script:Planned.Clear()
+}
 
 function Get-FlightDeckGraphData {
     <#
@@ -592,7 +685,7 @@ function New-FlightDeckReport {
         time     = $time
         brand    = $brand
         finding  = ConvertTo-SafeHtml $Finding
-        subtitle = "$(ConvertTo-SafeHtml $ModuleConfig.Title). $($Applied ? 'Changes were applied.' : 'Report-only run. Nothing was changed.')"
+        subtitle = "$(ConvertTo-SafeHtml $ModuleConfig.Title). $($Applied ? 'Changes were applied.' : 'Nothing was changed.')"
         sample   = $SampleData ? '<section class="sample"><p><strong>Sample data.</strong> This report is an example with invented data. It does not describe the connected tenant.</p></section>' : ''
         warning  = $warning
         totals   = $Total.Count ? "<dl class=`"totals`">$(& $pairs $Total)</dl>" : ''

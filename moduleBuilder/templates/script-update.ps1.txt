@@ -42,8 +42,10 @@ foreach ($item in $items) {
         if ($null -eq $isCompliant) { throw 'This item could not be checked, so it will not be changed.' }
         if (!$isCompliant) {
             # EDIT 3: use the property that you change in place of value.
-            $plan.Add([pscustomobject]@{ 'Item' = $item.displayName; 'Old value' = $item.value; 'New value' = $newValue; 'Result' = 'Would change'; Source = $item })
-            Write-FlightDeckLog -LogPath $LogPath -Message "Preview: $($item.displayName). Current value: $($item.value). New value: $($plan[-1].'New value')"
+            $change = @{ Id = $item.id; Item = $item.displayName; OldValue = $item.value; NewValue = $newValue }
+            # This logs the current value. Once the tech approved a preview, it also says if this change was in it.
+            $result = Add-FlightDeckChange -LogPath $LogPath @change
+            $plan.Add([pscustomobject]@{ 'Item' = $change.Item; 'Old value' = $change.OldValue; 'New value' = $change.NewValue; 'Result' = $result; Source = $item })
         }
     }
     catch {
@@ -54,10 +56,15 @@ foreach ($item in $items) {
     $checked++
     if ($checked % 25 -eq 0 -or $checked -eq $items.Count) { Write-FlightDeckLog -LogPath $LogPath -Message "Checked $checked of $($items.Count) items" }
 }
-Write-FlightDeckLog -LogPath $LogPath -Message "Preview finished. Items to change: $($plan.Count)"
+# Approved changes that are not needed any more, because someone else changed the item after the preview.
+foreach ($missing in Get-FlightDeckMissingChange -LogPath $LogPath) {
+    $plan.Add([pscustomobject]@{ 'Item' = $missing.Item; 'Old value' = $missing.OldValue; 'New value' = $missing.NewValue; 'Result' = 'Skipped: changed after the preview'; Source = $null })
+}
+if ($WhatIfPreference) { Write-FlightDeckLog -LogPath $LogPath -Message "Preview finished. Items to change: $($plan.Count)" }
 
 foreach ($row in $plan) {
-    # -WhatIf makes ShouldProcess return $false. A run without approval therefore stops at the preview.
+    # Only a change that the tech approved can be made. -WhatIf also makes ShouldProcess return $false.
+    if ($row.Result -ne 'Approved') { continue }
     if (!$PSCmdlet.ShouldProcess($row.Item, "Change '$($row.'Old value')' to '$($row.'New value')'")) { continue }
     try {
         # Step 2, change: only after the tech approves, one item at a time.
@@ -66,9 +73,8 @@ foreach ($row in $plan) {
         $row.Result = 'Not confirmed'
         Write-FlightDeckLog -LogPath $LogPath -Message "Changed: $($row.Item)"
 
-        # Step 3, confirm: read the item again and run the same test.
-        $after = Get-ModuleItem -Id $row.Source.id
-        if (!$after -or !(Test-ModuleItem -Item $after)) { throw 'The change was sent, but a new check did not confirm it.' }
+        # Step 3, confirm: read the item again and run the same test. This waits up to 30 seconds for the change to show.
+        $after = Wait-FlightDeckChange -Read { Get-ModuleItem -Id $row.Source.id } -Test { param($Item) $Item -and (Test-ModuleItem -Item $Item) }
         $row.Result = 'Changed and confirmed'
         # EDIT 4: use the same property here as in EDIT 3.
         Write-FlightDeckLog -LogPath $LogPath -Message "Confirmed: $($row.Item). Current value: $($after.value)"
@@ -80,15 +86,19 @@ foreach ($row in $plan) {
 }
 
 $confirmed = @($plan | Where-Object Result -EQ 'Changed and confirmed').Count
+$approved = @($plan | Where-Object Result -NE 'Skipped: not in the preview').Count
 # EDIT 5: write the report. Use the numbers above, and never type a figure by hand.
 # The report is saved before the script can stop, so that completed changes are never lost.
 $report = @{
     ReportPath = $ReportPath
     ModulePath = $PSScriptRoot
     Tenant     = $Tenant
-    Finding    = $WhatIfPreference ? "$($plan.Count) of $($items.Count) items would change" : "$confirmed of $($plan.Count) changes are confirmed"
-    Total      = [ordered]@{ 'Items found' = $items.Count; 'Items to change' = $plan.Count; 'Failed items' = $failed }
-    Action     = @(if ($WhatIfPreference -and $plan.Count) { 'Check each planned change before you apply it.' })
+    Finding    = $WhatIfPreference ? "$($plan.Count) of $($items.Count) items would change" : "$confirmed of $approved approved changes are confirmed"
+    Total      = [ordered]@{ 'Items found' = $items.Count; 'Items to change' = $plan.Count; 'Failed or skipped items' = @(Get-FlightDeckFailedItem).Count }
+    Action     = @(
+        if ($WhatIfPreference -and $plan.Count) { 'Check each planned change before you apply it.' }
+        if ($plan.Count -gt $approved) { 'Some items were not in the preview, so they were not changed. Run the report again to include them.' }
+    )
     TableTitle = $WhatIfPreference ? 'Planned changes' : 'Changes'
     Column     = 'Item', 'Old value', 'New value', 'Result'
     Row        = $plan

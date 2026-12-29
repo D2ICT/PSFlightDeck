@@ -3,7 +3,7 @@
 Find, review and run PowerShell scripts for Microsoft 365 from a local web page. Built for engineers in small teams and MSPs.
 
 - Runs on your own PC. Only your PC can open the page.
-- Every run is report-only. This version cannot change a tenant.
+- Every module starts with a read-only report. A module that makes changes shows a preview next, and changes only what you approve.
 - Sign-in tokens stay in memory and are removed when you close the session.
 - New versions of modules are on the Updates page. Each file is checked before it is installed.
 - Logs and reports go to `outputs`, which is never committed to Git.
@@ -17,11 +17,13 @@ Find, review and run PowerShell scripts for Microsoft 365 from a local web page.
    ./launch-FlightDeck.ps1
    ```
 
-Use a Global Reader account to sign in. Press Ctrl+C in PowerShell to stop.
+Use a Global Reader account to sign in. An admin account is needed only to make changes. Press Ctrl+C in PowerShell to stop.
+
+**If Microsoft shows "Need admin approval",** a Global Administrator must approve the read permissions once for that tenant, because a Global Reader cannot. Follow [these steps](core/README.md#fix-need-admin-approval).
 
 ## Tested versions
 
-Core version 0.3.x uses these PowerShell modules:
+Core version 0.4.x uses these PowerShell modules:
 
 | Module | Version |
 |---|---|

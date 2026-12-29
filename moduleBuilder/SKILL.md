@@ -352,12 +352,13 @@ $countries = @($rows | Group-Object 'Usage location' | Sort-Object Count -Descen
 
 **EDIT 2.** Set the new value: `$newValue = 'NZ'`. If the tech must choose it, make it an option. See below.
 
-**EDIT 3.** In the `$plan.Add` line and the log line below it, use your own property in place of `$item.value`:
+**EDIT 3.** In the `$change` line, use your own property in place of `$item.value`:
 
 ```powershell
-            $plan.Add([pscustomobject]@{ 'Item' = $item.displayName; 'Old value' = $item.usageLocation ?? 'None'; 'New value' = $newValue; 'Result' = 'Would change'; Source = $item })
-            Write-FlightDeckLog -LogPath $LogPath -Message "Preview: $($item.displayName). Current value: $($item.usageLocation ?? 'None'). New value: $newValue"
+            $change = @{ Id = $item.id; Item = $item.displayName; OldValue = $item.usageLocation ?? 'None'; NewValue = $newValue }
 ```
+
+`Id` must be different for each change. If one item can have two changes, such as one user in two groups, use both IDs: `"$($user.id)/$($group.id)"`. `Item` must then name both. The tech approves the change from `Item`, `OldValue` and `NewValue` only, so they must say exactly what happens.
 
 **EDIT 4.** Use the same property in the Confirmed line:
 
@@ -368,18 +369,26 @@ $countries = @($rows | Group-Object 'Usage location' | Sort-Object Count -Descen
 **EDIT 5.** Write the report. Change the text, and keep the calculations:
 
 ```powershell
-    Finding    = $WhatIfPreference ? "$($plan.Count) of $($items.Count) users would get a usage location" : "$confirmed of $($plan.Count) changes are confirmed"
+    Finding    = $WhatIfPreference ? "$($plan.Count) of $($items.Count) users would get a usage location" : "$confirmed of $approved approved changes are confirmed"
     Note       = @('Guest accounts are included.')
     Source     = 'Microsoft Graph: users'
 ```
 
 **Every change has three steps. Do not remove one or change their order:**
 
-1. **Preview:** find what must change, and log the current value of each item. Nothing is touched.
-2. **Change:** only after the tech approves, one item at a time, inside `ShouldProcess`. Pass `-WhatIf` on to the function.
-3. **Confirm:** read the item again, run the same test, and log the result.
+1. **Preview:** find what must change, and log the current value of each item with `Add-FlightDeckChange`. Nothing is touched.
+2. **Change:** only a row with the result `Approved`, one item at a time, inside `ShouldProcess`. Pass `-WhatIf` on to the function.
+3. **Confirm:** read the item again with `Wait-FlightDeckChange`, run the same test, and log the result.
 
-Flight Deck cannot apply changes yet. Every run uses `-WhatIf` and stops after the preview. Build all three steps anyway, and test them in step 7.
+**Flight Deck runs the same script three times:**
+
+| Run | Account | What your script does |
+|---|---|---|
+| Report | Read-only | `-WhatIf`. Lists what would change |
+| Preview | Admin | `-WhatIf`. Reads everything again and lists what would change. The tech approves this list |
+| Apply changes | Admin | No `-WhatIf`. Reads everything again and changes only what is on the approved list |
+
+If an item changed after the preview, or was not in it, `Add-FlightDeckChange` returns `Skipped: ...` in place of `Approved`. The report shows it, and the script must not change it. Do not write your own check for this.
 <!-- /update -->
 
 **To add an option,** add it in two places with the same name. In `config.psd1`, use the type `Switch` for a tick box or `Text` for text:
@@ -464,17 +473,24 @@ Replace the test `previews, changes, then confirms each item`. The invented user
         Mock Get-FlightDeckGraphData { [pscustomobject]@{ id = '2'; displayName = 'Sam'; usageLocation = $fake.Location } }
         Mock Invoke-MgGraphRequest { $fake.Location = $Body.usageLocation }
         Remove-Item $paths.LogPath -ErrorAction Ignore
+        & $script -Tenant 'contoso.com' @paths -WhatIf
+        Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+        Approve-FlightDeckChange
         & $script -Tenant 'contoso.com' @paths -Confirm:$false
         Should -Invoke Invoke-MgGraphRequest -Times 1 -Exactly -ParameterFilter { $Method -eq 'PATCH' }
         Get-Content $paths.LogPath -Raw | Should -Match '(?s)Preview: Sam\. Current value: None.*Changed: Sam.*Confirmed: Sam\. Current value: NZ'
-        Get-Content $paths.ReportPath -Raw | Should -Match '1 of 1 changes are confirmed'
+        Get-Content $paths.ReportPath -Raw | Should -Match '1 of 1 approved changes are confirmed'
     }
     It 'reports a change that did not work' {
         Mock Get-FlightDeckGraphData { [pscustomobject]@{ id = '2'; displayName = 'Sam'; usageLocation = $null } }
+        & $script -Tenant 'contoso.com' @paths -WhatIf
+        Approve-FlightDeckChange
         try { & $script -Tenant 'contoso.com' @paths -Confirm:$false } catch { $_.Exception.Message | Should -Match 'Every item failed' }
         @(Get-FlightDeckFailedItem).Name | Should -Be 'Sam'
     }
 ```
+
+`Approve-FlightDeckChange` stands for the tech who approves the preview. Without it, the script changes nothing. Call it only in tests, never in the module. If you run two previews in one test, call `Clear-FlightDeckChange` between them.
 
 Mock every command that changes something. A test must never reach a real tenant.
 <!-- /update -->
@@ -530,9 +546,14 @@ Mock every command that changes something. A test must never reach a real tenant
 
 You cannot do this step yourself. Tell the user:
 
-1. Close all tenant sessions and use ReadOnly Login again. Flight Deck asks for the new permissions only at sign-in. An admin may have to approve them once for each tenant.
+1. Close the session, then use Tenant Login or Delegated Access again. Flight Deck asks for the new permissions only at sign-in. An admin may have to approve them once for each tenant.
 2. Open the module in Flight Deck, click Run report, and read the report.
 3. Compare a few rows with the Microsoft admin centre.
+<!-- update -->
+4. Use a test tenant for the first change. Click Sign in to make changes on the page of the report, and use an admin account.
+5. Read the preview, click Apply changes, and type the tenant's domain to approve.
+6. Read the last report, and check the changed items in the Microsoft admin centre.
+<!-- /update -->
 
 Also tell the user which permissions the module needs, what the report does not show, and anything that you did not finish.
 
@@ -547,7 +568,7 @@ Check each line. Do not say that the module is finished until all are true.
 - [ ] No item is Compliant because its data is missing or was refused.
 - [ ] There are tests for a compliant item, a not compliant item, an item that cannot be checked if there can be one, each total, no items, and each option.
 <!-- update -->
-- [ ] A test covers preview, change and confirm, and nothing changes under `-WhatIf`.
+- [ ] A test covers preview, approval, change and confirm, and nothing changes under `-WhatIf` or without approval.
 <!-- /update -->
 - [ ] `README.md` and the module's `CHANGELOG.md` are updated.
 - [ ] No file outside this module's folder changed.
@@ -581,6 +602,7 @@ Check each line. Do not say that the module is finished until all are true.
 <!-- /report -->
 <!-- update -->
 - Never change anything outside `ShouldProcess`, and never undo a change automatically.
+- Never change an item whose result is not `Approved`, and never call `Approve-FlightDeckChange` or `Clear-FlightDeckChange` in the module.
 <!-- /update -->
 - Never use `Invoke-Expression`, download code, or call another module in `flightdecks/`.
 - Never use `Out-File` or `Set-Content` for the log or the report. They write nothing under `-WhatIf`.
@@ -594,6 +616,11 @@ Flight Deck loads these before it starts your script. Do not load, copy or chang
 | `Get-FlightDeckGraphData` | `-Uri` | Reads from Microsoft Graph. A list comes back with every page, one item as one object. It stops with an error if Graph refuses. The reason is in `$_.ErrorDetails.Message` |
 | `Write-FlightDeckLog` | `-LogPath`, `-Message`, `-Level` | Adds a line to the log. Level is `Info` (the default), `Warning` or `Error` |
 | `Add-FlightDeckFailedItem` | `-LogPath`, `-Item`, `-Reason` | Records one item that failed, and logs it. The report lists it, and the run shows Pass with warnings |
+<!-- update -->
+| `Add-FlightDeckChange` | `-LogPath`, `-Id`, `-Item`, `-OldValue`, `-NewValue` | Records one planned change and logs its current value. Returns the text for the Result column |
+| `Get-FlightDeckMissingChange` | `-LogPath` | Gives the approved changes that are not needed any more, and records each as a failed item |
+| `Wait-FlightDeckChange` | `-Read`, `-Test` | Reads an item again until the test is `$true`, for up to 30 seconds. It stops with an error if the change does not show |
+<!-- /update -->
 | `Format-Percentage` | `-Part`, `-Whole` | Gives a text such as `90.5%`, or `Not available` when Whole is 0 |
 | `New-FlightDeckReport` | See below | Writes the report. It encodes every value, so tenant data is safe in it |
 
@@ -633,7 +660,7 @@ An empty list hides its heading. The values `Compliant` and `Not compliant` get 
 | `ReadPermissions` | Only permissions with `Read` or `ReadBasic` as a part of the name |
 | `UpdatePermissions` | Empty for a report-only module |
 | `RequiredModules` | Name and version of each PowerShell module |
-| `MinimumCoreVersion` | Optional. The lowest core version that the module works with, such as `0.2.0`. Add it only if the user tells you that the module needs a newer core |
+| `MinimumCoreVersion` | Optional. The lowest core version that the module works with, such as `0.2.0`. Add it only if the user tells you that the module needs a newer core. A module that makes changes always has `0.4.0` or later |
 | `Parameters` | The options, with `Name`, `Label`, `Type` and `Default` |
 
 ## Logs and reports

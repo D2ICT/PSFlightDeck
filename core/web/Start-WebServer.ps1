@@ -37,7 +37,10 @@ Start-PodeServer -Threads 4 -ScriptBlock {
     # Open the browser only once the server is ready to answer.
     if (!$NoBrowser) { Register-PodeEvent -Type Running -Name 'OpenBrowser' -ArgumentList "http://localhost:$Port/?key=$Key" -ScriptBlock { param($Url) Start-Process $Url } }
     Register-PodeEvent -Type Terminate -Name 'CloseSession' -ScriptBlock { Close-TenantSession -Session (Get-PodeState -Name 'session') }
-    Add-PodeTimer -Name 'WatchSession' -Interval 1 -ScriptBlock { Update-TenantSession -Session (Get-PodeState -Name 'session') -IdleMinutes (Get-PodeState -Name 'config').IdleMinutes }
+    Add-PodeTimer -Name 'WatchSession' -Interval 1 -ScriptBlock { 
+        $config = Get-PodeState -Name 'config'
+        Update-TenantSession -Session (Get-PodeState -Name 'session') -IdleMinutes $config.IdleMinutes -ChangeIdleMinutes $config.ChangeIdleMinutes
+    }
 
     Add-PodeMiddleware -Name 'LaunchKey' -ArgumentList $Key, $Port -ScriptBlock {
         param($Key, $Port)
@@ -193,7 +196,8 @@ Start-PodeServer -Threads 4 -ScriptBlock {
             }
             New-PodeWebRaw -Value "<div class='fd-note fd-$($check.Status.ToLowerInvariant())'><strong>$(Get-CheckLabel $check.Status).</strong> $(ConvertTo-SafeHtml $notes[$check.Status])</div>"
 
-            $facts = [ordered]@{ Version = $module.Version; Mode = $module.Mode -eq 'Update' ? 'Can make changes, after you confirm' : 'Report only'; 'Read access' = $module.ReadPermissions -join ', ' }
+            if ($module.Mode -eq 'Update') { New-PodeWebRaw -Value (Get-StepHtml -Current 1) }
+            $facts = [ordered]@{ Version = $module.Version; Mode = $module.Mode -eq 'Update' ? 'Can make changes, after you approve' : 'Report only'; 'Read access' = $module.ReadPermissions -join ', ' }
             if ($module.UpdatePermissions) { $facts['Update access'] = $module.UpdatePermissions -join ', ' }
             $facts['Script'] = Split-Path $module.Script -Leaf
             New-PodeWebGrid -Id 'module-grid' -Cells @(
@@ -210,7 +214,7 @@ Start-PodeServer -Threads 4 -ScriptBlock {
                         Invoke-NewRun -Name $Name -Options (ConvertTo-ModuleOption -Module (Get-FlightDeckModule -Name $Name) -Data $WebEvent.Data)
                     }
                     New-PodeWebButton -Name 'View script' -Id "view-$($module.Name)" -Colour Light -ArgumentList $module.Name -ScriptBlock { param($Name) Show-PodeWebModal -Id "script-$Name" }
-                    New-PodeWebRaw -Value "<p class='fd-soft'>$($module.Mode -eq 'Update' ? 'Runs with -WhatIf first. It lists changes without making them.' : 'Reads data only. It cannot change the tenant.')</p>"
+                    New-PodeWebRaw -Value "<p class='fd-soft'>$($module.Mode -eq 'Update' ? 'Starts with step 1. It lists what is there now and changes nothing.' : 'Reads data only. It cannot change the tenant.')</p>"
                 )
                 New-PodeWebCell -Width '6' -Content (New-PodeWebRaw -Value (Get-FactHtml $facts))
             )
@@ -261,8 +265,12 @@ Start-PodeServer -Threads 4 -ScriptBlock {
                     if ($run.Result -eq 'Pass with warnings') { New-PodeWebRaw -Value "<span class='fd-soft fd-why'>Some items failed. The report lists them.</span>" }
                     if ($hasReport) { New-PodeWebButton -Name 'Open report' -Id 'open-report' -Url "/report?value=$([uri]::EscapeDataString($run.Id))" -NewTab -Icon 'open-in-new' }
                     if ($run.Result -eq 'Fail') { New-PodeWebRaw -Value (Get-FailureHtml (Get-RunLog $run)) }
+                    if ($module.Mode -eq 'Update' -and !$module.Problem) {
+                        New-PodeWebRaw -Value (Get-RunStepHtml $run)
+                        New-NextStep -Run $run -Module $module
+                    }
                     New-PodeWebGrid -Id 'run-facts' -Cells @(
-                        foreach ($fact in @(@('Tenant', $run.Tenant), @('Mode', ($run.Mode -eq 'Applied' ? 'Changes applied' : 'Report only')), @('Version', ($run.Version ? $run.Version : 'Unknown')), @('File check', ($run.HashVerified ? 'Verified' : 'Not verified')))) {
+                        foreach ($fact in @(@('Tenant', $run.Tenant), @('Mode', (@{ Preview = 'Preview'; Applied = 'Changes applied' }["$($run.Mode)"] ?? 'Report only')), @('Version', ($run.Version ? $run.Version : 'Unknown')), @('File check', ($run.HashVerified ? 'Verified' : 'Not verified')))) {
                             New-PodeWebCell -Content @((New-PodeWebParagraph -Value $fact[0]), (New-PodeWebText -Value (ConvertTo-SafeHtml $fact[1]) -Style Bold))
                         }
                     )

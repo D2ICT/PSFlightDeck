@@ -1,12 +1,15 @@
 @{
     # Shown at the bottom of the left menu.
-    Version         = '0.3.0'
+    Version         = '0.4.0'
 
     # Where the published FILEHASHES.txt is. If it is empty or cannot be reached, every module shows "Not checked".
     HashFileUrl     = 'https://raw.githubusercontent.com/D2ICT/PSFlightDeck/main/FILEHASHES.txt'
 
     # An idle tenant session is closed after this many minutes. A running script does not count as idle.
     IdleMinutes     = 60
+
+    # The same for a session that can make changes. It also closes when the changes are finished.
+    ChangeIdleMinutes = 15
 
     # Asked for at every sign-in, as well as the permissions the modules need.
     # They let Flight Deck confirm the tenant and see whether the account can make changes.
