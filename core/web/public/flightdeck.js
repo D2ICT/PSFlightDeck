@@ -33,7 +33,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
     fetch('/menu').then((r) => r.json()).then((info) => {
         foot.innerText = `Core Version ${info.version}\n${info.address}`;
+        // A module can be added while Flight Deck runs, so the counts are read again.
+        Object.entries(info.decks).forEach(([name, count]) => {
+            const item = list?.querySelector(`a[name="${name}"] > div > span:last-child`);
+            if (item) { item.textContent = count; }
+        });
+        showUpdates(info);
     });
+
+    // The badge shows how many modules have an update. The first check can still be running when the page opens.
+    const showUpdates = (info, tries = 10) => {
+        if (!info.ready && tries) {
+            setTimeout(() => fetch('/menu').then((r) => r.json()).then((next) => showUpdates(next, tries - 1)), 2000);
+            return;
+        }
+        if (!updates || !info.updates) { return; }
+        const text = `${info.updates} module${info.updates === 1 ? ' has' : 's have'} an update`;
+        const badge = Object.assign(document.createElement('span'), { className: 'fd-count', textContent: info.updates, title: text });
+        updates.querySelector('div').append(badge);
+    };
 });
 
 // Table search in Pode.Web 1.0.0-rc1 sends the typed text as it is, so an "&" cuts it short. This encodes it.

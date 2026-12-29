@@ -37,6 +37,36 @@ Your browser opens by itself. Press Ctrl+C in PowerShell to stop. That also sign
 
 You can also sign in first, with ReadOnly Login at the top of any page. Every module then uses that sign-in until you close the session.
 
+## Update modules
+
+The Updates page lists the modules that have a newer version on GitHub, and new modules that you do not have yet. You need no administrator rights, but your account must be able to change the Flight Deck folder.
+
+1. Open Updates. The number beside it in the menu shows how many modules have an update.
+2. Click What's new to read what changed. This opens the changelog of the version on GitHub.
+3. Click Update, or Update all when there is more than one. For a new module, click Install.
+
+Flight Deck checks for updates when it starts, and when you click Check again. It never installs anything by itself. GitHub can show an old list for up to 5 minutes after a new version is published.
+
+- **Every file is checked against `FILEHASHES.txt` before anything is replaced.** If a file does not match, or something else fails, your installed version stays.
+- **If you edited a module, Flight Deck asks first.** It keeps your version in `.updates/edited`, and Open saved copy opens that folder. Delete it when you do not need it any more.
+- **If a new version needs more permissions,** the page names them. Sign in again after the update. An admin may have to approve them. See [Need admin approval](#fix-need-admin-approval).
+- **Only the module's own folder changes.** Your runs in `outputs`, your own modules and `core` stay as they are.
+- **If you cloned Flight Deck with Git,** the updated module is staged in Git, so that your next `git pull` works. Flight Deck never commits, pulls or pushes.
+
+## Get a newer core
+
+Flight Deck does not replace its own core. The Updates page says when a newer version is available. Close Flight Deck first.
+
+**If you cloned it with Git,** run `git pull` in the Flight Deck folder. If Git refuses because of local changes in a module, start Flight Deck, update that module, then try again.
+
+**If you have a copy without Git:**
+
+1. Download the ZIP file from [GitHub](https://github.com/D2ICT/PSFlightDeck) and extract it to a new folder.
+2. In your Flight Deck folder, rename `core` to `core-old`.
+3. Copy `core`, `moduleBuilder`, `launch-FlightDeck.ps1` and `README.md` from the new folder to your Flight Deck folder. Do not copy `outputs` or `flightdecks`.
+4. Start Flight Deck. If it says that a file "is not digitally signed", see [the fix](#fix-is-not-digitally-signed).
+5. When it works, delete `core-old`.
+
 ## What is in this folder
 
 | File | What it does |
@@ -44,6 +74,7 @@ You can also sign in first, with ReadOnly Login at the top of any page. Every mo
 | `config.psd1` | Core version, idle time, required modules, and the address of the published file hashes |
 | `FlightDeck.psm1` | Finds decks and modules, checks files, records runs, and writes logs and reports |
 | `FlightDeck.Session.psm1` | Starts and controls the tenant session |
+| `FlightDeck.Updates.psm1` | Finds newer versions of modules on GitHub, checks them and installs them |
 | `Update-HashFile.ps1` | For maintainers. Adds core and the published modules to `FILEHASHES.txt` |
 | `Start-TenantSession.ps1` | The separate process that signs in and runs modules |
 | `report-template.html` | The layout of every report. The tenant's logo comes from its Microsoft sign-in branding |
@@ -147,6 +178,7 @@ Do not set `Bypass` for `CurrentUser` or `LocalMachine`. That turns the protecti
 
 | Problem | Fix |
 |---|---|
+| A module does not update, because its folder is in use | Close editors and PowerShell windows that use the folder. If OneDrive is syncing, wait until it finishes. Then click Update again |
 | It lists modules to install | Do step 1 of Install in PowerShell 7. If they are still listed, see [modules are still listed as missing](#fix-modules-are-still-listed-as-missing) |
 | The address is already in use | Another copy is probably running. Stop it with Ctrl+C, or use another port: `./launch-FlightDeck.ps1 -Port 8081` |
 | The browser shows 403 | Use the full address printed in PowerShell, including `?key=`. The key changes at every start |

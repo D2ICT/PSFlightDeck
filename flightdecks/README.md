@@ -19,7 +19,7 @@ flightdecks/
 ## Adding and removing
 
 - **Decks:** add or delete a folder in `flightdecks`, then restart Flight Deck to update the menu.
-- **Modules:** create one with `moduleBuilder/New-BuildModule.ps1`, which writes the `config.psd1` for you. You can also add a folder to a deck's `modules` folder and refresh the deck page to see it. The count in the menu updates when you restart.
+- **Modules:** create one with `moduleBuilder/New-BuildModule.ps1`, which writes the `config.psd1` for you. You can also add a folder to a deck's `modules` folder and refresh the deck page to see it. Published modules that you do not have are on the Updates page.
 
 The rules for changing a module are in its own `SKILL.md`.
 
@@ -94,6 +94,7 @@ This example is a report with one option:
 | `ReadPermissions` | Yes | Microsoft Graph permissions with `Read` or `ReadBasic` in the name. Use the least access that works | Requested at sign-in |
 | `UpdatePermissions` | For `Update` | Empty for `ReadOnly` | Shown on the module's page. Not requested yet |
 | `RequiredModules` | Yes | The name and lowest version of each PowerShell module. Use `@()` if there are none | Checked before the script starts. The run fails with an install command if one is missing |
+| `MinimumCoreVersion` | No | Three numbers, such as `0.2.0`. The lowest core version that the module works with. Add it if the module uses something that an older core does not have | The Updates page does not install the module on an older core, and an older core does not run it |
 | `Parameters` | No | See below | The options above Run report |
 
 Each entry in `Parameters` is one option for the tech:

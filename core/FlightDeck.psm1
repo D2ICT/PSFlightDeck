@@ -153,6 +153,10 @@ function Test-ModuleConfig {
     if ($Config.ContainsKey('Draft') -and $Config.Draft -isnot [bool]) { return 'Draft must be $true or $false.' }
     if ($Config.License -cne 'MIT') { return 'License must be MIT.' }
     if ("$($Config.Version)" -notmatch '^\d+\.\d+\.\d+$') { return 'Version must look like 1.0.0.' }
+    if ($Config.ContainsKey('MinimumCoreVersion')) {
+        if ("$($Config.MinimumCoreVersion)" -notmatch '^\d+\.\d+\.\d+$') { return 'MinimumCoreVersion must look like 0.2.0.' }
+        if ([version]$Config.MinimumCoreVersion -gt [version](Get-FlightDeckConfig).Version) { return "This module needs core $($Config.MinimumCoreVersion) or later. This is core $((Get-FlightDeckConfig).Version)." }
+    }
     if ($Config.Script -cne "$name.ps1") { return "Script must be $name.ps1." }
     if (!(Test-Path (Join-Path $ModulePath $Config.Script))) { return "$($Config.Script) is missing." }
     if ($Config.Mode -cnotin 'ReadOnly', 'Update') { return 'Mode must be ReadOnly or Update.' }

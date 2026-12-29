@@ -554,6 +554,7 @@ An empty list hides its heading. The values `Compliant` and `Not compliant` get 
 | `ReadPermissions` | Only permissions with `Read` or `ReadBasic` as a part of the name |
 | `UpdatePermissions` | Empty for a report-only module |
 | `RequiredModules` | Name and version of each PowerShell module |
+| `MinimumCoreVersion` | Optional. The lowest core version that the module works with, such as `0.2.0`. Add it only if the user tells you that the module needs a newer core |
 | `Parameters` | The options, with `Name`, `Label`, `Type` and `Default` |
 
 ## Logs and reports

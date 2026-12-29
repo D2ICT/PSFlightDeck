@@ -17,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 $core = Join-Path $PSScriptRoot 'core'
 Import-Module (Join-Path $core 'FlightDeck.psm1') -Force
 Import-Module (Join-Path $core 'FlightDeck.Session.psm1') -Force
+Import-Module (Join-Path $core 'FlightDeck.Updates.psm1') -Force
 
 $config = Get-FlightDeckConfig
 $missing = @($config.RequiredModules | Where-Object { $needed = $_; !(Get-Module -ListAvailable $needed.Name | Where-Object Version -EQ $needed.Version) })
@@ -34,6 +35,10 @@ Import-Module (Join-Path $core 'web/FlightDeck.Web.psm1') -Force
 $key = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $session = New-TenantSession
 
+# If an update was cut off, put the old version of that module back first.
+$updateNotice = "$(Restore-InterruptedUpdate)"
+if ($updateNotice) { Write-Warning $updateNotice }
+
 # Compare core and this file with the published list before the pages start. A difference is only a warning, and Home shows it too.
 $published = Get-PublishedHash -Url $config.HashFileUrl
 $coreCheck = Get-CoreHashStatus -PublishedHash $published
@@ -42,5 +47,5 @@ if ($coreCheck.Status -eq 'Changed') {
 }
 Write-Host "Flight Deck: http://localhost:$Port/?key=$key"
 Write-Host 'Press Ctrl+C to stop.'
-try { & (Join-Path $core 'web/Start-WebServer.ps1') -Port $Port -Key $key -Session $session -Config $config -PublishedHash $published -CoreCheck $coreCheck -NoBrowser:$NoBrowser }
+try { & (Join-Path $core 'web/Start-WebServer.ps1') -Port $Port -Key $key -Session $session -Config $config -PublishedHash $published -CoreCheck $coreCheck -UpdateNotice $updateNotice -NoBrowser:$NoBrowser }
 finally { Close-TenantSession -Session $session }

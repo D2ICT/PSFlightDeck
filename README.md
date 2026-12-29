@@ -5,6 +5,7 @@ Find, review and run PowerShell scripts for Microsoft 365 from a local web page.
 - Runs on your own PC. Only your PC can open the page.
 - Every run is report-only. This version cannot change a tenant.
 - Sign-in tokens stay in memory and are removed when you close the session.
+- New versions of modules are on the Updates page. Each file is checked before it is installed.
 - Logs and reports go to `outputs`, which is never committed to Git.
 
 ## Start
@@ -20,7 +21,7 @@ Use a Global Reader account to sign in. Press Ctrl+C in PowerShell to stop.
 
 ## Tested versions
 
-Core version 0.1.x is tested on these PowerShell modules:
+Core version 0.2.x uses these PowerShell modules:
 
 | Module | Version |
 |---|---|

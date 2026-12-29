@@ -1,8 +1,8 @@
 # Building blocks for the web pages. Start-WebServer.ps1 puts them together.
 
 function Get-SharedItem {
-    # Pode keeps one copy of these in memory for every page: session, config and published.
-    param([Parameter(Mandatory)][ValidateSet('session', 'config', 'published')][string]$Name)
+    # Pode keeps one copy of these in memory for every page: session, config, published and updates.
+    param([Parameter(Mandatory)][ValidateSet('session', 'config', 'published', 'updates')][string]$Name)
     Get-PodeState -Name $Name
 }
 
@@ -136,6 +136,15 @@ function Invoke-NewRun {
     param([Parameter(Mandatory)][string]$Name, [hashtable]$Options = @{}, [switch]$RiskAccepted, [string]$LastTenant)
     $session = Get-SharedItem 'session'
     Update-TenantSession -Session $session
+    # An update needs the same lock. Holding it here means that the files checked below are the files that run.
+    [Threading.Monitor]::Enter($session.SyncRoot)
+    try { Invoke-CheckedRun @PSBoundParameters } finally { [Threading.Monitor]::Exit($session.SyncRoot) }
+}
+
+function Invoke-CheckedRun {
+    # The second half of Invoke-NewRun, which holds the lock.
+    param([Parameter(Mandatory)][string]$Name, [hashtable]$Options = @{}, [switch]$RiskAccepted, [string]$LastTenant)
+    $session = Get-SharedItem 'session'
     $module = Get-FlightDeckModule -Name $Name
     if (!$module -or $module.Problem) { return Show-PodeWebToast -Title 'Cannot run' -Message 'This module is missing or its config has a problem.' }
     if ($session.Status -eq 'SigningIn') { return Show-PodeWebToast -Title 'Signing in' -Message 'Finish signing in first.' }
@@ -177,6 +186,162 @@ function Get-RunProgress {
     if (!$counts.Count) { return 10 }
     $done, $total = $counts[-1].Groups[1].Value, $counts[-1].Groups[2].Value
     [int][math]::Clamp(10 + 85 * [double]$done / [math]::Max(1, [double]$total), 10, 95)
+}
+
+#endregion
+
+#region Updates
+
+function Update-UpdateCheck {
+    # Reads the published list again, and compares the installed modules with it.
+    $config = Get-SharedItem 'config'
+    $published = Get-SharedItem 'published'
+    $rows = Get-PublishedHash -Url $config.HashFileUrl
+    # If GitHub cannot be reached, the pages keep the list from before.
+    if ($rows) { $published.Rows = $rows }
+    Update-UpdateState -State (Get-SharedItem 'updates') -PublishedHash $rows -HashFileUrl $config.HashFileUrl
+}
+
+function Start-ModuleUpdate {
+    # Puts the modules in a queue and returns at once. A Pode task installs them, and the page shows how far it is.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Name, [switch]$ReplaceEdited)
+    $updates = Get-SharedItem 'updates'
+    [Threading.Monitor]::Enter($updates.SyncRoot)
+    try {
+        if ($updates.Queue) { return Show-PodeWebToast -Title 'Already updating' -Message 'Wait for the current updates to finish.' }
+        if (!$Name) { return }
+        $updates.Results = @()
+        $updates.Queue = @($Name | ForEach-Object { @{ Name = $_; ReplaceEdited = [bool]$ReplaceEdited } })
+    }
+    finally { [Threading.Monitor]::Exit($updates.SyncRoot) }
+    Invoke-PodeTask -Name 'InstallUpdates' | Out-Null
+    Reset-PodeWebPage
+}
+
+function Invoke-UpdateQueue {
+    # Installs one module at a time. If one fails, the others still follow.
+    $updates = Get-SharedItem 'updates'
+    $config = Get-SharedItem 'config'
+    [Threading.Monitor]::Enter($updates.Gate)
+    try {
+        $rows = Get-PublishedHash -Url $config.HashFileUrl
+        foreach ($item in $updates.Queue) {
+            $updates.Results = @($updates.Results) + (Install-PublishedModule -Name $item.Name -Session (Get-SharedItem 'session') -PublishedHash $rows -HashFileUrl $config.HashFileUrl -ReplaceEdited:$item.ReplaceEdited)
+            # The last one stays in the queue until the list on the page is new.
+            if ($updates.Queue.Count -gt 1) { $updates.Queue = @($updates.Queue | Select-Object -Skip 1) }
+        }
+        if ($rows) {
+            (Get-SharedItem 'published').Rows = $rows
+            Update-UpdateState -State $updates -PublishedHash $rows -HashFileUrl $config.HashFileUrl
+        }
+    }
+    finally {
+        $updates.Queue = @()
+        [Threading.Monitor]::Exit($updates.Gate)
+    }
+}
+
+function Get-DeckTitle {
+    $titles = @{}
+    Get-FlightDeck | ForEach-Object { $titles[$_.Id] = $_.Title }
+    $titles
+}
+
+function Get-ReadyUpdate {
+    # The names of the modules that Update all installs.
+    , [string[]]@((Get-SharedItem 'updates').Updates | Where-Object { !$_.Blocked } | ForEach-Object Name)
+}
+
+function Get-EditedUpdate {
+    # The modules with an update that were edited on this PC, each with the files that differ.
+    $edited = @{}
+    foreach ($item in (Get-SharedItem 'updates').Updates) {
+        $check = Get-ModuleCheck (Get-FlightDeckModule -Name $item.Name)
+        if ($check.Status -eq 'Changed') { $edited[$item.Name] = @($check.Files | ForEach-Object { "$($item.Name)/$_" }) }
+    }
+    $edited
+}
+
+function Get-QueueLabel {
+    # The text on a module's button: its action, or Waiting or Updating while the queue runs.
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Action, [AllowEmptyCollection()][object[]]$Queue)
+    if (!$Queue -or $Name -notin $Queue.Name) { return $Action }
+    if ($Queue[0].Name -ne $Name) { return 'Waiting' }
+    $Action -eq 'Install' ? 'Installing' : 'Updating'
+}
+
+function Get-UpdateNoteHtml {
+    # What the tech must know before the update: edits, new permissions, or why it cannot be installed.
+    param([Parameter(Mandatory)]$Item, [bool]$Edited)
+    if ($Edited) { "<p class='fd-warn'>Edited on this PC. Updating replaces the edits and keeps a copy.</p>" }
+    if ($Item.NewPermissions) { "<p class='fd-warn'>Needs more permissions: $(ConvertTo-SafeHtml ($Item.NewPermissions -join ', ')). An admin may have to approve them in each tenant. Sign in again after you install it.</p>" }
+    if ($Item.Blocked) { "<p class='fd-warn'>$(ConvertTo-SafeHtml $Item.Blocked)</p>" }
+}
+
+function Get-UpdateResultHtml {
+    # What happened to each module. Failures come first.
+    param([AllowEmptyCollection()][object[]]$Result)
+    foreach ($group in $Result | Group-Object Succeeded | Sort-Object Name) {
+        # One module is a sentence, and more are a list.
+        $lines = @($group.Group | ForEach-Object { "<strong>$(ConvertTo-SafeHtml $_.Title)</strong>: $(ConvertTo-SafeHtml $_.Message)" })
+        $lines = $lines.Count -eq 1 ? "<p>$lines</p>" : "<ul>$(-join ($lines | ForEach-Object { "<li>$_</li>" }))</ul>"
+        if ($group.Name -eq 'True') { "<div class='fd-note fd-verified fd-results' role='status'>$lines</div>" }
+        else { "<div class='fd-note fd-changed fd-results' role='alert'><p><strong>$($group.Count) $($group.Count -eq 1 ? 'module was' : 'modules were') not installed.</strong></p>$lines</div>" }
+    }
+}
+
+function New-SavedCopyButton {
+    # Opens the folder with the edited version that an update replaced. The path comes from Flight Deck, never from the browser.
+    param([Parameter(Mandatory)]$Result, [switch]$ShowTitle)
+    New-PodeWebButton -Name 'Open saved copy' -DisplayName ($ShowTitle ? "Open saved copy of $($Result.Title)" : 'Open saved copy') -Id "open-copy-$($Result.Name)" -Colour Light -ArgumentList $Result.Name -ScriptBlock {
+        param($Name)
+        $folder = ((Get-SharedItem 'updates').Results | Where-Object { $_.Name -eq $Name -and $_.SavedCopy } | Select-Object -First 1).SavedCopy
+        if (!$folder -or !(Test-Path $folder -PathType Container)) { return Show-PodeWebToast -Title 'Not found' -Message 'The saved copy is not in the .updates/edited folder any more.' }
+        try { Invoke-Item $folder -ErrorAction Stop } catch { Show-PodeWebToast -Title 'Could not open the folder' -Message $folder }
+    }
+}
+
+function New-WhatsNewButton {
+    # Shows what changed before the tech installs it. The text is encoded, because it comes from the internet.
+    param([Parameter(Mandatory)][string]$Name)
+    New-PodeWebButton -Name "What's new" -Id "news-$Name" -Colour Light -ArgumentList $Name -ScriptBlock {
+        param($Name)
+        $updates = Get-SharedItem 'updates'
+        $item = @($updates.Updates) + @($updates.NewModules) | Where-Object Name -EQ $Name | Select-Object -First 1
+        if (!$item) { return Reset-PodeWebPage }
+        $text = Get-PublishedChangelog -Name $Name -Installed $item.Installed -PublishedHash (Get-SharedItem 'published').Rows -HashFileUrl (Get-SharedItem 'config').HashFileUrl
+        Update-PodeWebText -Id 'whats-new-title' -Value "$($item.Title) $($item.Available)$($item.Installed ? ". You have $($item.Installed)." : '')"
+        Update-PodeWebCodeBlock -Id 'whats-new-text' -Value $text
+        Show-PodeWebModal -Id 'whats-new'
+    } | Add-PodeWebClass -Value 'fd-link'
+}
+
+function New-WhatsNewDialog {
+    New-PodeWebModal -Name "What's new" -Id 'whats-new' -Size Large -CloseText 'Close' -Content @(
+        New-PodeWebText -Id 'whats-new-title' -Value ' ' -Style Bold
+        New-PodeWebCodeBlock -Id 'whats-new-text' -Value ' ' -NoHighlight
+    )
+}
+
+function New-EditedModuleDialog {
+    # Asks before edits are replaced. Without a name, it is for Update all.
+    param([Parameter(Mandatory)][string]$Id, [string]$Name, [Parameter(Mandatory)][string[]]$Files)
+    New-PodeWebModal -Name 'Replace your edited module?' -Id $Id -SubmitText ($Name ? 'Replace and update' : 'Update all') -CloseText 'Cancel' -ArgumentList $Name -Content @(
+        New-PodeWebRaw -Value "<p>These files were edited on this PC. Updating replaces them with the published version. Your version is kept in the .updates/edited folder.</p><pre class='fd-code'>$(ConvertTo-SafeHtml ($Files -join "`n"))</pre>"
+    ) -ScriptBlock {
+        param($Name)
+        Hide-PodeWebModal
+        Start-ModuleUpdate -Name ($Name ? $Name : (Get-ReadyUpdate)) -ReplaceEdited
+    } | Add-PodeWebClass -Value 'fd-risk'
+}
+
+function Get-CoreUpdateHtml {
+    # Flight Deck does not replace its own core. It says how to get the new one.
+    param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Installed)
+    $steps = (Test-Path (Join-Path (Split-Path (Split-Path $PSScriptRoot)) '.git')) ?
+        'Close Flight Deck, run <code>git pull</code> in its folder, then start it again.' :
+        'Close Flight Deck and get the new copy from GitHub. The steps are in <code>core/README.md</code>, under Get a newer core.'
+    "<div class='fd-note fd-update'><strong>Core $(ConvertTo-SafeHtml $Version) is available.</strong> You have $(ConvertTo-SafeHtml $Installed). $steps</div>"
 }
 
 #endregion

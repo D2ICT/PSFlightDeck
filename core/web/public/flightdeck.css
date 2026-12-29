@@ -106,7 +106,8 @@ input.page-size, .page-item:has(.page-first), .page-item:has(.page-last) { displ
 #module-grid { padding: 0; margin-top: 22px; }
 #module-grid .fd-facts { border-top: 2px solid var(--fd-ink); }
 #module-grid .btn { margin: 0 10px 0 0; min-height: 50px; }
-#updates-head, #updates-bar { padding: 0; }
+/* Pode.Web centres a container that is narrower than the page. These start at the left, like everything else. */
+#updates-head, #updates-bar { padding: 0; margin-left: 0; margin-right: auto; }
 #updates-head > div, #updates-bar > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
 #updates-bar { margin-top: 22px; padding: 14px; border: 1px solid var(--fd-edge); border-bottom: 0; border-radius: 9px 9px 0 0; }
 
@@ -210,3 +211,27 @@ pre.code-block code { white-space: pre-wrap; overflow-wrap: anywhere; }
 #module-grid .form-submit, #module-grid .form-submit:hover { background: var(--fd-blue) !important; border-color: var(--fd-blue) !important; color: #ffffff !important; }
 #module-grid .form-submit:hover { background: var(--fd-dark) !important; }
 .fd-note { margin-bottom: 18px; }
+
+/* Updates page: notes in a row, results, and the list of new modules */
+#updates .fd-warn, #new-modules .fd-warn { color: #7a170d; margin-top: 4px; max-width: 60ch; }
+#updates td:last-child, #new-modules td:last-child { width: 150px; }
+#updates .btn, #new-modules .btn { min-width: 104px; margin: 0; }
+#updates-head .btn, #updates-bar .btn { margin: 0; }
+#new-modules { margin-top: 14px; border: 1px solid var(--fd-edge); border-radius: 9px; overflow: hidden; }
+#new-modules p { font-size: 14px; }
+.fd-results p, .fd-results ul { margin: 0; }
+.fd-results li { overflow-wrap: anywhere; }
+.fd-gap { margin-top: 28px; }
+.fd-note code { color: inherit; }
+.btn-primary { --bs-btn-disabled-color: #ffffff; --bs-btn-disabled-bg: var(--fd-blue); --bs-btn-disabled-border-color: var(--fd-blue); }
+#updates > .mBottom1, #new-modules > .mBottom1 { display: none; }
+#updates tr:last-child td, #new-modules tr:last-child td { border-bottom: 0; }
+#updates-bar > div { min-height: 44px; }
+#updates .fd-link, #new-modules .fd-link { min-width: 0; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--fd-blue); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+#saved-copies { padding: 0; margin: 0 auto 18px 0; }
+
+/* A dialog that asks before something is lost: the safe button has the focus, and it must look that way */
+.modal.fd-risk .btn.pode-modal-submit { border-color: #a63c06; }
+.modal .btn:focus { outline: 3px solid var(--fd-dark); outline-offset: 2px; }
+.modal-footer { gap: 10px; }
+#whats-new-title { display: block; margin-bottom: 10px; }

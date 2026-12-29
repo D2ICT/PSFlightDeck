@@ -10,6 +10,7 @@ param(
     [Parameter(Mandatory)][hashtable]$Config,
     [AllowNull()]$PublishedHash,
     [Parameter(Mandatory)]$CoreCheck,
+    [AllowEmptyString()][string]$UpdateNotice,
     [switch]$NoBrowser
 )
 
@@ -22,6 +23,15 @@ Start-PodeServer -Threads 4 -ScriptBlock {
     Set-PodeState -Name 'session' -Value $Session | Out-Null
     Set-PodeState -Name 'config' -Value ([hashtable]::Synchronized($Config)) | Out-Null
     Set-PodeState -Name 'published' -Value ([hashtable]::Synchronized(@{ Rows = $PublishedHash; Core = $CoreCheck })) | Out-Null
+    Set-PodeState -Name 'updates' -Value (New-UpdateState) | Out-Null
+
+    # Checking and installing run in the background, so that a slow answer from GitHub never blocks a page.
+    Add-PodeTask -Name 'CheckUpdates' -ScriptBlock {
+        $state = Get-PodeState -Name 'updates'
+        Update-UpdateState -State $state -PublishedHash (Get-PodeState -Name 'published').Rows -HashFileUrl (Get-PodeState -Name 'config').HashFileUrl
+    }
+    Add-PodeTask -Name 'InstallUpdates' -ScriptBlock { Invoke-UpdateQueue }
+    Register-PodeEvent -Type Running -Name 'CheckUpdates' -ScriptBlock { Invoke-PodeTask -Name 'CheckUpdates' | Out-Null }
 
     # Open the browser only once the server is ready to answer.
     if (!$NoBrowser) { Register-PodeEvent -Type Running -Name 'OpenBrowser' -ArgumentList "http://localhost:$Port/?key=$Key" -ScriptBlock { param($Url) Start-Process $Url } }
@@ -63,19 +73,24 @@ Start-PodeServer -Threads 4 -ScriptBlock {
     }
     Add-PodeRoute -Method Get -Path '/menu' -ArgumentList $Port -ScriptBlock {
         param($Port)
-        Write-PodeJsonResponse -Value @{ version = (Get-PodeState -Name 'config').Version; address = "localhost:$Port" }
+        $updates = Get-PodeState -Name 'updates'
+        $counts = @{}
+        Get-FlightDeck | ForEach-Object { $counts["deck-$($_.Id -replace '\W', '-')"] = $_.Count }
+        Write-PodeJsonResponse -Value @{ version = (Get-PodeState -Name 'config').Version; address = "localhost:$Port"; ready = $updates.Ready; updates = @($updates.Updates).Count; decks = $counts }
     }
 
     New-PodeWebPageGroup -Name 'Modules' -Icon 'view-module'
 
     # Home
-    Add-PodeWebPage -Name 'Home' -Path '/' -HomePage -Icon 'home' -NoTitle -NoBreadcrumb -ScriptBlock {
+    Add-PodeWebPage -Name 'Home' -Path '/' -HomePage -Icon 'home' -NoTitle -NoBreadcrumb -ArgumentList $UpdateNotice -ScriptBlock {
+        param($UpdateNotice)
         Invoke-PageContent {
             $coreCheck = (Get-SharedItem 'published').Core
             if ($coreCheck.Status -eq 'Changed') {
                 $files = $coreCheck.Files -join ', '
                 New-PodeWebRaw -Value "<div class='fd-note fd-changed'><strong>Flight Deck's core files have been changed.</strong> They differ from the version published on GitHub. Continue only if you know who changed them and why.<br>$(ConvertTo-SafeHtml $files)</div>"
             }
+            if ($UpdateNotice) { New-PodeWebRaw -Value "<div class='fd-note fd-update'>$(ConvertTo-SafeHtml $UpdateNotice)</div>" }
             $decks = @(Get-FlightDeck)
             foreach ($warning in $decks.Warning | Where-Object { $_ }) { New-PodeWebRaw -Value "<div class='fd-note fd-update'>$(ConvertTo-SafeHtml $warning)</div>" }
             $unreadable = @(Get-UnreadableRun)
@@ -136,10 +151,12 @@ Start-PodeServer -Threads 4 -ScriptBlock {
                 if (!$deck.Count) { return New-PodeWebRaw -Value "<p class='fd-note fd-unlisted'>This deck has no modules yet.</p>" }
                 New-PodeWebTable -Name 'Modules' -Id "modules-$($DeckId -replace '\W', '-')" -NoExport -NoRefresh -SimpleFilter -ArgumentList $DeckId -ScriptBlock {
                     param($DeckId)
+                    $withUpdate = @((Get-SharedItem 'updates').Updates.Name)
                     foreach ($module in Get-FlightDeckModule -Deck $DeckId) {
                         [ordered]@{
                             Module = @((New-PodeWebLink -Value (ConvertTo-SafeHtml $module.Title) -Url "/module?value=$($module.Name)"), $(if ($module.Draft) { New-PodeWebBadge -Value 'Draft' -Colour Cyan }), (New-PodeWebParagraph -Value (ConvertTo-SafeHtml $module.Description))) | Where-Object { $_ }
                             Mode   = $module.Mode -eq 'Update' ? 'Can make changes' : 'Report only'
+                            Updates = $module.Name -in $withUpdate ? (New-PodeWebLink -Value 'Update available' -Url '/updates') : ''
                             Check  = $module.Problem ? (New-PodeWebBadge -Value 'Config problem' -Colour Red) : (New-CheckBadge (Get-ModuleCheck $module).Status)
                         }
                     }
@@ -157,6 +174,9 @@ Start-PodeServer -Threads 4 -ScriptBlock {
             New-PodeWebRaw -Value "<a class='fd-back' href='/deck/$([uri]::EscapeDataString($module.Deck))'>Back to $(ConvertTo-SafeHtml $deck.Title)</a><h1 class='fd-h1'>$(ConvertTo-SafeHtml $module.Title)</h1><p class='fd-lead'>$((ConvertTo-SafeHtml $module.Details) -replace '\r?\n', '<br>')</p>"
             if ($module.Draft) { New-PodeWebRaw -Value "<div class='fd-note fd-update'><strong>Draft.</strong> This module is not finished. Do not rely on its results. Its permissions are not requested at sign-in.$(if ($module.ToDo) { " Still to do:<ul>$(-join ($module.ToDo | ForEach-Object { "<li>$(ConvertTo-SafeHtml $_)</li>" }))</ul>" })</div>" }
             if ($module.Problem) { return New-PodeWebRaw -Value "<div class='fd-note fd-changed'><strong>This module cannot run.</strong> $(ConvertTo-SafeHtml $module.Problem)</div>" }
+
+            $update = (Get-SharedItem 'updates').Updates | Where-Object Name -EQ $module.Name
+            if ($update) { New-PodeWebRaw -Value "<div class='fd-note fd-update'>Version $(ConvertTo-SafeHtml $update.Available) is available. You have $(ConvertTo-SafeHtml $module.Version). <a href='/updates'>Go to Updates</a></div>" }
 
             $check = Get-ModuleCheck $module
             $notes = @{
@@ -269,10 +289,108 @@ Start-PodeServer -Threads 4 -ScriptBlock {
         }
     }
 
-    # Updates page. Finding and installing updates is not built yet.
+    # Updates page. Pode.Web keeps the first ArgumentList of each button and table, so they read what can change from the shared state.
     Add-PodeWebPage -Name 'Updates' -Path '/updates' -Icon 'update' -NoTitle -NoBreadcrumb -ScriptBlock {
         Invoke-PageContent {
-            New-PodeWebRaw -Value "<h1 class='fd-h1'>Updates</h1><p class='fd-note fd-unlisted'>Updates are not built yet. They need Flight Deck to be published on GitHub first.</p>"
+            $updates = Get-SharedItem 'updates'
+            $config = Get-SharedItem 'config'
+            $queue = @($updates.Queue)
+            $busy = [bool]$queue
+            $checked = $updates.CheckedAt ? "Last checked $($updates.CheckedAt.ToString('d MMM yyyy, HH:mm', [cultureinfo]::InvariantCulture))." : ($updates.Ready ? 'Not checked yet.' : 'Checking for updates.')
+            New-PodeWebContainer -Id 'updates-head' -NoBackground -Content @(
+                New-PodeWebRaw -Value "<div><h1 class='fd-h1'>Updates</h1><p class='fd-soft'>$checked</p></div>"
+                New-PodeWebButton -Name 'Check again' -Id 'check-again' -Colour Light -Disabled:$busy -ScriptBlock {
+                    $updates = Get-SharedItem 'updates'
+                    if (![Threading.Monitor]::TryEnter($updates.Gate)) { return Show-PodeWebToast -Title 'Already updating' -Message 'Wait for the current updates to finish.' }
+                    try { $updates.Results = @(); Update-UpdateCheck } finally { [Threading.Monitor]::Exit($updates.Gate) }
+                    Reset-PodeWebPage
+                }
+            )
+            if ($busy -or !$updates.Ready) {
+                # Shows the page again when a module is finished.
+                New-PodeWebTimer -Id "updates-timer-$($queue.Count)-$($updates.Ready)" -Interval 1 -ArgumentList $queue.Count, $updates.Ready -ScriptBlock {
+                    param($Count, $Ready)
+                    $updates = Get-SharedItem 'updates'
+                    if (@($updates.Queue).Count -ne $Count -or $updates.Ready -ne $Ready) { Reset-PodeWebPage }
+                }
+            }
+            $results = @($updates.Results)
+            if ($results) {
+                New-PodeWebRaw -Value (-join (Get-UpdateResultHtml $results))
+                $saved = @($results | Where-Object SavedCopy)
+                if ($saved) { New-PodeWebContainer -Id 'saved-copies' -NoBackground -Content @($saved | ForEach-Object { New-SavedCopyButton -Result $_ -ShowTitle:($saved.Count -gt 1) }) }
+            }
+            if ($updates.CheckFailed) { New-PodeWebRaw -Value "<div class='fd-note fd-unavailable'><strong>Could not check for updates.</strong> The published list on GitHub could not be reached. Your modules still work.</div>" }
+            if ($updates.CoreVersion) { New-PodeWebRaw -Value (Get-CoreUpdateHtml -Version $updates.CoreVersion -Installed $config.Version) }
+
+            $items = @($updates.Updates)
+            if ($items) {
+                $editedFiles = Get-EditedUpdate
+                $ready = Get-ReadyUpdate
+                $editedReady = @($ready | Where-Object { $editedFiles.ContainsKey($_) })
+                New-PodeWebContainer -Id 'updates-bar' -NoBackground -Content @(
+                    New-PodeWebText -Value ($items.Count -eq 1 ? '1 module has an update available' : "$($items.Count) modules have an update available") -Style Bold
+                    # With one module, its own Update button does the same.
+                    if ($ready.Count -gt 1) {
+                        New-PodeWebButton -Name 'Update all' -Id 'update-all' -Disabled:$busy -DataValue ($editedReady ? 'ask' : 'start') -ScriptBlock {
+                            if ($WebEvent.Data['Value'] -eq 'ask') { return Show-PodeWebModal -Id 'edited-all' }
+                            Start-ModuleUpdate -Name (Get-ReadyUpdate)
+                        }
+                    }
+                )
+                New-PodeWebTable -Name 'Updates' -Id 'updates' -DataColumn 'Name' -NoExport -NoRefresh -Columns @(
+                    Initialize-PodeWebTableColumn -Key 'Name' -Name 'Module'
+                    Initialize-PodeWebTableColumn -Key 'Deck'
+                    Initialize-PodeWebTableColumn -Key 'Installed'
+                    Initialize-PodeWebTableColumn -Key 'Available'
+                    Initialize-PodeWebTableColumn -Key 'Action'
+                ) -ScriptBlock {
+                    $updates = Get-SharedItem 'updates'
+                    $queue = @($updates.Queue)
+                    $titles = Get-DeckTitle
+                    $editedFiles = Get-EditedUpdate
+                    foreach ($item in $updates.Updates) {
+                        $isEdited = $editedFiles.ContainsKey($item.Name)
+                        [ordered]@{
+                            Name      = @((New-PodeWebText -Value $item.Title -Style Bold), (New-PodeWebParagraph -Value $item.Name), (New-PodeWebRaw -Value "$(-join (Get-UpdateNoteHtml -Item $item -Edited $isEdited)) "), $(if ($item.HasChangelog) { New-WhatsNewButton -Name $item.Name })) | Where-Object { $_ }
+                            Deck      = ConvertTo-SafeHtml $titles[$item.Deck]
+                            Installed = $item.Installed
+                            Available = $item.Available
+                            Action    = New-PodeWebButton -Name (Get-QueueLabel -Name $item.Name -Action 'Update' -Queue $queue) -Id "update-$($item.Name)" -Disabled:($queue -or $item.Blocked) -DataValue ($isEdited ? 'ask' : 'start') -ArgumentList $item.Name -ScriptBlock {
+                                param($Name)
+                                if ($WebEvent.Data['Value'] -eq 'ask') { return Show-PodeWebModal -Id "edited-$Name" }
+                                Start-ModuleUpdate -Name $Name
+                            }
+                        }
+                    }
+                }
+                foreach ($name in $editedReady) { New-EditedModuleDialog -Id "edited-$name" -Name $name -Files $editedFiles[$name] }
+                if ($editedReady -and $ready.Count -gt 1) { New-EditedModuleDialog -Id 'edited-all' -Files @($editedReady | ForEach-Object { $editedFiles[$_] }) }
+            }
+            elseif ($updates.CheckedAt) { New-PodeWebRaw -Value "<p class='fd-note fd-verified'>All modules are up to date.</p>" }
+
+            if ($items -or $updates.NewModules) { New-WhatsNewDialog }
+            if ($updates.NewModules) {
+                New-PodeWebRaw -Value "<h2 class='fd-h2 fd-gap'>New modules</h2><p class='fd-soft'>On GitHub, but not on this PC. Each one is added to its deck.</p>"
+                New-PodeWebTable -Name 'New modules' -Id 'new-modules' -DataColumn 'Name' -NoExport -NoRefresh -Columns @(
+                    Initialize-PodeWebTableColumn -Key 'Name' -Name 'Module'
+                    Initialize-PodeWebTableColumn -Key 'Deck'
+                    Initialize-PodeWebTableColumn -Key 'Version'
+                    Initialize-PodeWebTableColumn -Key 'Action'
+                ) -ScriptBlock {
+                    $updates = Get-SharedItem 'updates'
+                    $queue = @($updates.Queue)
+                    $titles = Get-DeckTitle
+                    foreach ($item in $updates.NewModules) {
+                        [ordered]@{
+                            Name    = @((New-PodeWebText -Value $item.Title -Style Bold), (New-PodeWebParagraph -Value (ConvertTo-SafeHtml $item.Description)), (New-PodeWebRaw -Value "$(-join (Get-UpdateNoteHtml -Item $item)) "), $(if ($item.HasChangelog) { New-WhatsNewButton -Name $item.Name })) | Where-Object { $_ }
+                            Deck    = ConvertTo-SafeHtml ($titles[$item.Deck] ?? $item.Deck)
+                            Version = $item.Available
+                            Action  = New-PodeWebButton -Name (Get-QueueLabel -Name $item.Name -Action 'Install' -Queue $queue) -Id "install-$($item.Name)" -Disabled:($queue -or $item.Blocked) -ArgumentList $item.Name -ScriptBlock { param($Name) Start-ModuleUpdate -Name $Name }
+                        }
+                    }
+                }
+            }
         }
     }
 }
