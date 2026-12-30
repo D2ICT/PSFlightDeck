@@ -10,16 +10,16 @@ The option UserName is required. It is the full sign-in name of one disabled use
     Draft             = $false
     # What is still open. Remove each line when it is done. Draft must stay $true until the list is empty.
     ToDo              = @()
-    Version           = '1.0.0'
+    Version           = '1.0.1'
     Script            = 'Remove-DisabledUserGroups.ps1'
     Mode              = 'Update'
     ReadPermissions   = @('User.Read.All', 'GroupMember.Read.All')
     UpdatePermissions = @('GroupMember.ReadWrite.All')
-    MinimumCoreVersion = '0.4.0'
+    MinimumCoreVersion = '0.5.0'
     RequiredModules   = @(
         @{ Name = 'Microsoft.Graph.Authentication'; Version = '2.41.1' }
     )
     Parameters        = @(
-        @{ Name = 'UserName'; Label = 'Sign-in name of the disabled user (required)'; Type = 'Text'; Default = '' }
+        @{ Name = 'UserName'; Label = 'Sign-in name of the disabled user (required)'; Type = 'Text'; Default = ''; Pattern = '[\w''.!#^~+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+'; Hint = 'Type the full sign-in name of one disabled user, such as alex@contoso.com.' }
     )
 }

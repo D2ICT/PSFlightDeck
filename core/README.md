@@ -214,6 +214,7 @@ Do not set `Bypass` for `CurrentUser` or `LocalMachine`. That turns the protecti
 | It lists modules to install | Do step 1 of Install in PowerShell 7. If they are still listed, see [modules are still listed as missing](#fix-modules-are-still-listed-as-missing) |
 | The address is already in use | Another copy is probably running. Stop it with Ctrl+C, or use another port: `./launch-FlightDeck.ps1 -Port 8081` |
 | The browser shows 403 | Use the full address printed in PowerShell, including `?key=`. The key changes at every start |
+| Flight Deck says that this copy has a mix of old and new files | A sync or a copy did not finish. If OneDrive syncs the folder, wait until it finishes. If not, get a clean copy. Then start Flight Deck again. Do not commit from this copy |
 | A red bar on Home says that Flight Deck's core files have been changed | Get a clean copy, unless you know who changed the files and why |
 | A red bar on Home says that the module builder's files have been changed | Get a clean copy before you create a module, unless you know who changed the files and why. Your reports are not affected |
 | A yellow bar says the account can make changes | Close the session and sign in with a Global Reader account |

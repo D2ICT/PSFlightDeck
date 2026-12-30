@@ -22,7 +22,7 @@ Use the same sign-in name in the preview and the apply step. With a different na
 
 ## Option
 
-**Sign-in name of the disabled user (required)** (`UserName`): the full sign-in name of one user. Upper and lower case do not matter. Part of a name does not match. The run stops and changes nothing if the name is empty, if no user has it, or if the user is not disabled.
+**Sign-in name of the disabled user (required)** (`UserName`): the full sign-in name of one user. Upper and lower case do not matter. Flight Deck accepts only a full sign-in name, such as `alex@contoso.com`. For any other text, or an empty one, it shows a message and does not start the run. The run stops and changes nothing if no user has the name, or if the user is not disabled.
 
 ## Check these before you apply
 

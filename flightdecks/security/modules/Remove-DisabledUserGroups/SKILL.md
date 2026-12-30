@@ -29,7 +29,7 @@ If you continue work that someone started, look at `CHANGELOG.md`, the `ToDo` li
 
 **Options the tech can set**
 
-- Sign-in name of the disabled user (required) (`UserName`)
+- Sign-in name of the disabled user (required) (`UserName`): text. Flight Deck checks it with the `Pattern` in `config.psd1` before the script starts, and shows the `Hint` if it does not match. Do not remove or widen the rule. Keep the checks in the script too.
 
 **What Flight Deck cannot do yet for this module**
 
@@ -534,7 +534,7 @@ An empty list hides its heading. The values `Compliant` and `Not compliant` get 
 | `UpdatePermissions` | Empty for a report-only module |
 | `RequiredModules` | Name and version of each PowerShell module |
 | `MinimumCoreVersion` | Optional. The lowest core version that the module works with, such as `0.2.0`. Add it only if the user tells you that the module needs a newer core. A module that makes changes always has `0.4.0` or later |
-| `Parameters` | The options, with `Name`, `Label`, `Type` and `Default` |
+| `Parameters` | The options, with `Name`, `Label`, `Type` and `Default`. A `Text` option also has `Pattern` and `Hint`, or `Choices`, and needs `MinimumCoreVersion` `0.5.0` or later |
 
 ## Logs and reports
 

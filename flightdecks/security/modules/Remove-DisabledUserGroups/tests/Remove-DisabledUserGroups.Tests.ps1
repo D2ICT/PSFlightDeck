@@ -201,6 +201,14 @@ Describe 'Remove-DisabledUserGroups: runs' {
         $html | Should -Match '0 of 2 approved changes are confirmed'
         $html | Should -Match 'Check that the sign-in name is the same as in the preview'
     }
+    It 'accepts the sign-in name <_>' -ForEach 'alex@contoso.com', 'ALEX@CONTOSO.COM', "pat.o'hara@contoso.com", 'pat_contoso.com#EXT#@contoso.onmicrosoft.com' {
+        $option = (Import-PowerShellDataFile (Join-Path $modulePath 'config.psd1')).Parameters | Where-Object Name -EQ 'UserName'
+        Test-OptionValue -Option $option -Value $_ | Should -BeNullOrEmpty
+    }
+    It 'refuses "<_>" before the script starts' -ForEach '', 'alex', 'alex@contoso', '@contoso.com', 'alex@contoso.com, sam@contoso.com', "alex@contoso.com' or accountEnabled eq false", 'alex@contoso.com&$top=1' {
+        $option = (Import-PowerShellDataFile (Join-Path $modulePath 'config.psd1')).Parameters | Where-Object Name -EQ 'UserName'
+        Test-OptionValue -Option $option -Value $_ | Should -Be $option.Hint
+    }
     It 'stops and reads nothing when UserName is "<Value>"' -ForEach @(@{ Value = '' }, @{ Value = '   ' }) {
         { & $script -Tenant 'contoso.com' -UserName $Value @paths -WhatIf } | Should -Throw 'Enter the sign-in name of one disabled user'
         { & $script -Tenant 'contoso.com' -UserName $Value @paths -Confirm:$false } | Should -Throw 'Enter the sign-in name of one disabled user'
