@@ -107,6 +107,7 @@ function Get-FlightDeckModule {
                 ExchangeUpdateCommands = @($ModuleConfig.ExchangeUpdateCommands | Where-Object { $_ })
                 RequiredModules        = @($ModuleConfig.RequiredModules | Where-Object { $_ })
                 Parameters             = @($ModuleConfig.Parameters | Where-Object { $_ })
+                AtLeastOne             = @($ModuleConfig.AtLeastOne | Where-Object { $_ })
                 MinimumCore            = "$($ModuleConfig.MinimumCoreVersion)"
                 Problem                = $problem
             }
@@ -226,6 +227,13 @@ function Test-ModuleConfig {
         if ($parameter.Name -in 'Tenant', 'LogPath', 'ReportPath', 'WhatIf', 'Confirm') { return "The parameter name $($parameter.Name) is used by Flight Deck." }
         $problem = Test-OptionRule -Option $parameter -MinimumCoreVersion "$($Config.MinimumCoreVersion)"
         if ($problem) { return $problem }
+    }
+    if ($Config.ContainsKey('AtLeastOne')) {
+        $names = @($Config.AtLeastOne)
+        if ($names.Count -lt 2) { return 'AtLeastOne must list two or more parameters.' }
+        foreach ($option in $names) {
+            if ($option -cnotin @($Config.Parameters | Where-Object Type -CEQ 'Text').Name) { return "AtLeastOne contains $option, which is not a Text parameter of this module." }
+        }
     }
     foreach ($folder in 'reports', 'logs') {
         if (Test-Path (Join-Path $ModulePath $folder)) { return "A module cannot have a $folder folder." }

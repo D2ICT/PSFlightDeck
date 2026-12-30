@@ -38,7 +38,7 @@ None.
 
 ## Options
 
-Type a sender, a recipient or both. Without one of them, the run stops, because the report would list the mail of the whole tenant.
+Type a sender, a recipient or both. Without one of them, nothing is read, because the report would list the mail of the whole tenant.
 
 | Option | What you can type |
 |---|---|

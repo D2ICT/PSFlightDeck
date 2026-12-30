@@ -249,6 +249,11 @@ function Get-WrongOption {
         $problem = Test-OptionValue -Option $parameter -Value "$($Options[$parameter.Name] ?? $parameter.Default)"
         if ($problem) { return [pscustomobject]@{ Name = $parameter.Name; Label = $parameter.Label; Problem = $problem } }
     }
+    # Some modules need at least one of several texts. Without this, the tech would hear it only after a sign-in.
+    $group = @($Module.Parameters | Where-Object { $_.Name -in $Module.AtLeastOne })
+    if ($group -and !($group | Where-Object { "$($Options[$_.Name] ?? $_.Default)".Trim() })) {
+        [pscustomobject]@{ Name = $group[0].Name; Label = $group[0].Label; Problem = "Type at least one of these: $($group.Label -join ', ')." }
+    }
 }
 
 function Invoke-FormRun {
@@ -569,6 +574,12 @@ function Get-CoreUpdateHtml {
 function New-ResultBadge {
     param([string]$Result)
     New-PodeWebBadge -Value $Result -Colour (@{ Pass = 'Green'; 'Pass with warnings' = 'Yellow'; Fail = 'Red' }[$Result] ?? 'Blue')
+}
+
+function Test-SignInWait {
+    # True while a run waits for the tech in the Microsoft window for Exchange Online. That line is then the last one in its log.
+    param([AllowNull()][AllowEmptyString()][string]$Log)
+    ($Log -split '\r?\n')[-1] -match '^\S+ Info +Signing in to Exchange Online as '
 }
 
 function Get-FailureHtml {

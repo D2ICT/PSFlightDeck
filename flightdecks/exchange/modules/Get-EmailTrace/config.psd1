@@ -13,7 +13,7 @@ It changes nothing.'
     Draft                = $false
     # What is still open. Remove each line when it is done. Draft must stay $true until the list is empty.
     ToDo                 = @()
-    Version              = '1.0.0'
+    Version              = '1.0.1'
     Script               = 'Get-EmailTrace.ps1'
     Mode                 = 'ReadOnly'
     # Everything comes from Exchange Online, so the module needs no permission in Microsoft Graph.
@@ -22,6 +22,8 @@ It changes nothing.'
     ExchangeReadCommands = @('Get-MessageTraceV2')
     RequiredModules      = @()
     MinimumCoreVersion   = '0.6.0'
+    # Without one of them, the report would list the mail of the whole tenant. Core 0.6.1 or later says so before the run starts.
+    AtLeastOne           = @('SenderAddress', 'RecipientAddress')
     Parameters           = @(
         @{ Name = 'SenderAddress'; Label = 'Sender address'; Type = 'Text'; Default = ''; Pattern = '([\w''.!#^~=+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)?'; Hint = 'Type a full email address, such as alex@contoso.com. Or leave it empty and type a recipient.' }
         @{ Name = 'RecipientAddress'; Label = 'Recipient address'; Type = 'Text'; Default = ''; Pattern = '([\w''.!#^~=+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)?'; Hint = 'Type a full email address, such as alex@contoso.com. Or leave it empty and type a sender.' }

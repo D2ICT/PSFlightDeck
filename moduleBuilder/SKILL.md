@@ -418,6 +418,19 @@ In `param(...)` in `{{Name}}.ps1`, add `[switch]$IncludeGuests` or `[string]$Loc
 - `Default` must follow the rule, or be empty. With an empty `Default` that the rule refuses, the tech must fill it in.
 - Never use a pattern that allows everything, such as `.*`. A test refuses it.
 
+**Say which options the tech must fill in.** If a run without them makes no sense, Flight Deck must say so before it starts, not after a sign-in or a long search. Decide this for each text option, and put it in the plan at STOP 1:
+
+- **One option is needed:** its `Pattern` does not allow an empty text, and its `Default` is empty.
+- **At least one of several is needed, but any of them will do,** such as a sender or a recipient: let each one be empty, and list their names in `AtLeastOne`, next to `Parameters`. It needs two or more text options:
+
+```powershell
+    AtLeastOne        = @('SenderAddress', 'RecipientAddress')
+```
+
+- **None is needed:** let each one be empty, and do not add `AtLeastOne`.
+
+Keep the same check at the start of the script, and stop with a clear message. A Flight Deck with core before 0.6.1 ignores `AtLeastOne`. Add a test that runs the script without these options and expects that message.
+
 | The tech types | Pattern |
 |---|---|
 | A sign-in name | `[\w''.!#^~+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+` |
@@ -614,6 +627,7 @@ Check each line. Do not say that the module is finished until all are true.
 - [ ] No item is Compliant because its data is missing or was refused.
 - [ ] There are tests for a compliant item, a not compliant item, an item that cannot be checked if there can be one, each total, no items, and each option.
 - [ ] Each text option has `Choices`, or a `Pattern` and a `Hint`, that the user agreed with. A test covers a text that is refused.
+- [ ] Each option that the tech must fill in refuses an empty text, or is in `AtLeastOne`. The script checks it too, and a test covers it.
 - [ ] Each text from the tech is encoded before it goes into a request.
 <!-- update -->
 - [ ] A test covers preview, approval, change and confirm, and nothing changes under `-WhatIf` or without approval.
@@ -713,6 +727,7 @@ An empty list hides its heading. The values `Compliant` and `Not compliant` get 
 | `RequiredModules` | Name and version of each PowerShell module |
 | `MinimumCoreVersion` | Optional. The lowest core version that the module works with, such as `0.2.0`. Add it only if the user tells you that the module needs a newer core. A module that makes changes always has `0.4.0` or later, and a module with a text option `0.5.0` or later |
 | `Parameters` | The options, with `Name`, `Label`, `Type` and `Default`. A `Text` option also has `Choices`, or `Pattern` and `Hint` |
+| `AtLeastOne` | Optional. The names of two or more `Text` options. The tech must fill in at least one of them |
 
 ## Logs and reports
 

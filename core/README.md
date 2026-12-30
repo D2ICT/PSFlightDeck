@@ -50,7 +50,7 @@ You can also sign in first, with the buttons at the top of any page. Every modul
 
 The page of the module shows its Exchange Online commands. These modules need a second sign-in, because Exchange Online does not use the sign-in of Microsoft Graph.
 
-- **A second Microsoft window opens at the first run in a session.** Use the same account. Microsoft can ask for your password or approval again. The window can open behind your browser, and the sign-in can take half a minute. After that, every module in the session uses it.
+- **A second Microsoft window opens at the first run in a session.** Use the same account. Microsoft can ask for your password or approval again. The page of the run says Waiting for sign-in until you finish. The window can be behind your browser, and the sign-in can take half a minute. After that, every module in the session uses it.
 - **Flight Deck checks the tenant and the account again.** If they are not the same as in the first window, it closes the session and runs nothing.
 - **It loads only the commands that your modules list,** not everything that Exchange Online has.
 - **Use a Global Reader account for reports.** Exchange Online has no read-only sign-in, so the role of the account sets the limit. Flight Deck shows a warning if the account has roles that can make changes.

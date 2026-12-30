@@ -101,7 +101,7 @@ Copy this sheet to a text file and fill it in. The questions are in the same ord
 | 7. Category                       | `M365` includes Entra and Exchange. `AD` is on-premises Active Directory. `Tool` does not need a Microsoft service                                                                                                               |
 | 8. Author                         | A name or a company, not an email address. It is public if you publish the module                                                                                                                                                |
 | 9 and 10. Permissions and modules | Not sure? Choose 1 for both. See [Permissions and PowerShell modules](#permissions-and-powershell-modules)                                                                                                                       |
-| 11. Options                       | What the tech can choose before a run, such as `IncludeGuests`. Leave it empty if there are none. For a text, see [Say what the tech can type](#say-what-the-tech-can-type) |
+| 11. Options                       | What the tech can choose before a run, such as `IncludeGuests`. Leave it empty if there are none. Say which ones the tech must fill in. For a text, see [Say what the tech can type](#say-what-the-tech-can-type) |
 
 ### Say what the tech can type
 

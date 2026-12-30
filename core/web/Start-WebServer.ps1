@@ -258,7 +258,13 @@ Start-PodeServer -Threads 4 -ScriptBlock {
                 )
                 New-PodeWebCell -Width '9' -Content @(
                     New-PodeWebRaw -Value "<h1 class='fd-runtitle'>$(ConvertTo-SafeHtml $run.Module)<br><span>$($run.When)</span></h1>"
-                    New-ResultBadge $run.Result
+                    # The page looks the same as during the run itself, so without this the tech can miss the Microsoft window.
+                    $waiting = $run.Result -eq 'Running' -and (Test-SignInWait (Get-RunLog $run))
+                    if ($waiting) {
+                        New-PodeWebBadge -Value 'Waiting for sign-in' -Colour Yellow
+                        New-PodeWebRaw -Value "<div class='fd-note fd-waiting' role='alert'><strong>Sign in to Exchange Online to continue.</strong> Look for a second Microsoft window. It can be behind your browser.</div>"
+                    }
+                    else { New-ResultBadge $run.Result }
                     if ($run.Result -eq 'Pass with warnings') { New-PodeWebRaw -Value "<span class='fd-soft fd-why'>Some items failed. The report lists them.</span>" }
                     if ($hasReport) { New-PodeWebButton -Name 'Open report' -Id 'open-report' -Url "/report?value=$([uri]::EscapeDataString($run.Id))" -NewTab -Icon 'open-in-new' }
                     if ($run.Result -eq 'Fail') { New-PodeWebRaw -Value (Get-FailureHtml (Get-RunLog $run)) }
@@ -274,13 +280,14 @@ Start-PodeServer -Threads 4 -ScriptBlock {
                     if ($run.Result -eq 'Running') {
                         New-PodeWebProgress -Name 'Run progress' -Id 'run-progress' -Value (Get-RunProgress (Get-RunLog $run)) -Striped -Animated -HideLabel
                         New-PodeWebButton -Name 'Stop run' -Id 'stop-run' -Colour Light -DataValue $run.Id -ScriptBlock { Stop-SessionRun -Session (Get-SharedItem 'session') -Id $WebEvent.Data['Value'] }
-                        New-PodeWebTimer -Id "timer-$($run.Id -replace '\W', '-')" -Interval 1 -ArgumentList $run.Id -ScriptBlock {
-                            param($Id)
+                        New-PodeWebTimer -Id "timer-$($run.Id -replace '\W', '-')$($waiting ? '-waiting' : '')" -Interval 1 -ArgumentList $run.Id, $waiting -ScriptBlock {
+                            # Pode.Web keeps the arguments of the first timer with an Id, so each state has its own Id.
+                            param($Id, $Waiting)
                             $run = Get-FlightDeckRunById -Id $Id -ActiveRunId (Get-ActiveRunId)
                             $log = Get-RunLog $run
                             Update-LogBlock $log
                             Update-PodeWebProgress -Id 'run-progress' -Value (Get-RunProgress $log)
-                            if ($run.Result -ne 'Running') { Reset-PodeWebPage }
+                            if ($run.Result -ne 'Running' -or (Test-SignInWait $log) -ne $Waiting) { Reset-PodeWebPage }
                         }
                     }
                     New-PodeWebTabs -Id 'run-tabs' -Tabs @(

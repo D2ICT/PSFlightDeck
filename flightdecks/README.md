@@ -121,6 +121,12 @@ An empty text is checked too. To let the tech leave an option empty, use a patte
         @{ Name = 'State'; Label = 'State of the account'; Type = 'Text'; Default = 'All'; Choices = @('All', 'Enabled', 'Disabled') }
 ```
 
+If the tech must fill in at least one of several `Text` options, but it does not matter which, list their names in `AtLeastOne`, next to `Parameters`. Flight Deck then shows a message before the run starts. Keep the same check in the script, because core before 0.6.1 ignores this field.
+
+```powershell
+    AtLeastOne = @('SenderAddress', 'RecipientAddress')
+```
+
 ### After you change it
 
 1. Increase `Version`, and add the change to the module's `CHANGELOG.md`. Any changed file in a module needs a new version.
