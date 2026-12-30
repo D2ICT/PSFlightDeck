@@ -32,6 +32,8 @@ If you continue work that someone started, look at `CHANGELOG.md`, the `ToDo` li
 
 {{Options}}
 
+If this says None but **What the module must do** describes options, the module comes from a CSV file. Put each option in your plan, with a rule for each text. After the user agrees, add them with "To add an option" in step 6.
+
 **What Flight Deck cannot do yet for this module**
 
 {{Limits}}
@@ -736,3 +738,31 @@ An empty list hides its heading. The values `Compliant` and `Not compliant` get 
 3. Increase `Version` in `config.psd1`: the last number for a fix, the middle number for a new feature, the first number if an option or a result changes its meaning.
 4. Add the version to the module's `CHANGELOG.md`, and update `README.md` if the tech sees a difference.
 5. Run `Invoke-Tests.ps1`, or ask the user to run it and paste the output.
+
+## If the user wants several new modules
+
+Do not create them yourself, and do not copy this folder. The module builder creates them from a CSV file, and the user runs it.
+
+1. Help the user to write the file, with one module in each row. If you cannot save it in a folder that the user chose, show the text in the chat. Do not put it in this folder.
+2. Use these column names in the first row:
+
+   | Column | Needed | What to write |
+   |---|---|---|
+   | `Script name` | Yes | `Get-`, `Set-`, `Add-`, `New-` or `Remove-`, then up to 30 letters, numbers, `_` and `-` |
+   | `Description` | Yes | One sentence, up to 200 characters |
+   | `FlightDeck` | Yes | The name of a deck that exists. Ask the user |
+   | `Details` | Yes | What the module does, one sentence on each line. Describe its options here too |
+   | `Mode` | No | `Report` for `Get-`, `Change` for the others |
+   | `Needs` | No | A license or service, such as `Entra ID P1` |
+   | `Title` | No | Up to 50 characters |
+   | `Category` | No | `M365`, `AD`, `Azure` or `Tool` |
+   | `Author` | No | A name or a company |
+
+3. Put a text with a comma, a quote or more than one line between double quotes. Write a double quote inside it twice.
+4. Ask the user to run this in the Flight Deck folder:
+
+   ```text
+   ./moduleBuilder/New-BuildModule.ps1 -CsvPath 'C:\Temp\my-modules.csv'
+   ```
+
+The builder checks the whole file first. If a row is wrong, it lists every problem and creates nothing. Then it shows one module at a time, and the user types `y` to create it. A module that exists already is left out.

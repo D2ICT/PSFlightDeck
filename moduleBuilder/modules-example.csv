@@ -1,0 +1,11 @@
+Script name,Title,Description,FlightDeck,Details,Mode,Needs,Category,Author
+Get-InactiveUsers,List Inactive Users,Lists enabled accounts with no recent sign-in,Admin,"Option (Text): Days, a whole number. Default 90.
+List every enabled member account that has not signed in for that number of days or more. Leave out guests.
+Count from the last successful sign-in. If there is none, count from the date the account was created.
+Not compliant from that number of days. If both dates are missing, show Not checked.
+Key figures: accounts checked, inactive accounts, accounts not checked.
+Main table: user, department, last sign-in, days inactive, result. Most days first.",Report,Entra ID P1,M365,Example company
+Set-UserDepartment,,Sets the department of one user,Admin,"Options (Text): UserSignInName, a sign-in name, and Department.
+Preview: show the old and the new department. Stop if no user matches.
+Change: update only the department. Never clear a value.
+Confirm: read the user again.",Change,Any,,

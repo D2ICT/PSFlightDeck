@@ -1,6 +1,6 @@
 # Module builder
 
-Creates a new Flight Deck module with the correct folders, files and settings.
+Creates new Flight Deck modules with the correct folders, files and settings. Answer its questions for one module, or [use a CSV file](#create-several-modules-from-a-csv-file) for several.
 
 1. [Plan the module](#before-you-start) and write your answers down.
 2. [Run the builder](#run-the-builder) and paste your answers.
@@ -138,10 +138,54 @@ Read the answers before you use them. You decide what the module does, not the a
    ./moduleBuilder/New-BuildModule.ps1
    ```
 
-2. Copy your answers from the sheet, one at a time. Where the builder shows a list, type the number.
+2. Choose `1` to answer the questions. Copy your answers from the sheet, one at a time. Where the builder shows a list, type the number.
 3. For Details, paste all the lines together, then press Enter until the next question shows. An empty line ends the answer, so the text must not have one in the middle.
 4. Check the summary. Nothing is created until you confirm. If something is wrong, type `n` and start again.
 5. Refresh the deck page to see the new module. It has a Draft label and shows sample data. The count in the menu updates when you restart Flight Deck.
+
+## Create several modules from a CSV file
+
+Plan your modules in Excel, with one module in each row. The builder checks the whole file first. Then it shows one module at a time, and creates it when you type `y`.
+
+1. Make a sheet with these column names in the first row. The order does not matter, and other columns are ignored. [modules-example.csv](modules-example.csv) shows two modules.
+
+   | Column | Needed | What to write |
+   |---|---|---|
+   | Script name | Yes | The prefix and name, such as `Get-InactiveUsers`. `.ps1` at the end is allowed |
+   | Description | Yes | One sentence, up to 200 characters |
+   | FlightDeck | Yes | The deck, such as `Admin` |
+   | Details | Yes | What the module does, as in [Write the details](#write-the-details). In Excel, press Alt+Enter for a new line. Describe the options here too |
+   | Mode | No | `Report` or `Change`. It must match the prefix |
+   | Needs | No | A license or service, such as `Entra ID P1`. It is added to Details. `Any` means nothing special |
+   | Title | No | Up to 50 characters. If it is empty, the builder makes one from the name |
+   | Category | No | `M365`, `AD`, `Azure` or `Tool`. If it is empty, `M365` |
+   | Author | No | If it is empty, the builder asks once for all rows |
+
+2. In Excel, choose **Save As**, then **CSV UTF-8 (Comma delimited)**.
+3. Run the builder in the Flight Deck folder, and change the path:
+
+   ```powershell
+   ./moduleBuilder/New-BuildModule.ps1 -CsvPath 'C:\Temp\my-modules.csv'
+   ```
+
+   Or run it without a path, choose `2` and paste the path.
+4. The builder checks every row before it creates anything: the required columns, the length of each text, the names, the decks and the modes. If a row fails, it lists every problem with the row number in Excel, and stops. Correct the file and start again.
+5. If a row has no author, type one. It is used for every row without one.
+6. Check the summary of each module. Type `y` to create it, `n` to go on to the next row, or `q` to stop. If the module already exists, the builder says so and goes on to the next row.
+
+You can use the same file again. Modules that exist already are never replaced. Start with a few, because your agent builds the modules one at a time.
+
+Every module starts with ReadOnly Graph access and Microsoft.Graph.Authentication. The options are not on the module page yet. The `ToDo` list tells your agent to add them from Details, and to check the permissions.
+
+An agent can help you fill in the file. Give it this README and paste this prompt. It needs no access to Flight Deck for this.
+
+```text
+Read this README. Help me prepare a CSV file for the Flight Deck module builder, with the columns in "Create several modules from a CSV file".
+My ideas for modules: ...
+For each module, ask me the questions in "Define the module" and "Design the report". Do not guess: ask when something is unclear.
+Keep the limits for each column. Use no tenant names, email addresses or customer details.
+Do not write any code.
+```
 
 ## Permissions and PowerShell modules
 
@@ -258,7 +302,8 @@ A new module works from the start. It has a Draft label, runs in Flight Deck wit
 
 | File | What it does |
 |---|---|
-| `New-BuildModule.ps1` | Asks the questions |
+| `New-BuildModule.ps1` | Asks the questions, or reads a CSV file |
+| `modules-example.csv` | An example of a CSV file with two modules |
 | `config.psd1` | The version of the module builder, and the lowest core version it works with |
 | `ModuleBuilder.psm1` | Checks the answers, looks for a newer version and creates the files |
 | `SKILL.md` | The template for the agent guide in every new module. Do not follow it here |

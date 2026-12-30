@@ -1,16 +1,22 @@
 #Requires -Version 7.6
 <#
 .SYNOPSIS
-  Asks a few questions, then creates a new Flight Deck module with the right folders and files.
+  Creates new Flight Deck modules with the right folders and files, from your answers or from a CSV file.
 .DESCRIPTION
-  Nothing is created until you confirm the summary at the end. Press Ctrl+C at any time to stop.
+  Answer a few questions to create one module, or choose a CSV file with one module in each row.
+  The whole CSV file is checked first. If a row is not correct, nothing is created.
+  No module is created until you confirm its summary. Press Ctrl+C at any time to stop.
   It never replaces an existing module and never connects to a tenant.
   It reads the list of published versions on GitHub, and says if a newer module builder is available. It sends nothing about you or your modules.
+.PARAMETER CsvPath
+  A CSV file with one module in each row. moduleBuilder/README.md lists the columns, and modules-example.csv is an example.
 .EXAMPLE
   ./moduleBuilder/New-BuildModule.ps1
+.EXAMPLE
+  ./moduleBuilder/New-BuildModule.ps1 -CsvPath ./my-modules.csv
 #>
 [CmdletBinding()]
-param()
+param([string]$CsvPath)
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '../core/FlightDeck.psm1') -Force
@@ -42,11 +48,97 @@ function Read-Choice {
     $Choice[[int]$answer - 1].Value
 }
 
-Write-Host 'Create a Flight Deck module. Nothing is created until you confirm at the end.' -ForegroundColor Cyan
+function Test-CsvPath {
+    param([AllowEmptyString()][string]$Path)
+    if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Leaf)) { return 'This file was not found. Type the full path of the CSV file.' }
+    if ([IO.Path]::GetExtension($Path) -ne '.csv') { 'This is not a CSV file. In Excel, choose Save As and then CSV UTF-8.' }
+}
+
+function Show-ModuleSummary {
+    # What the module will be, before the tech accepts it.
+    param([Parameter(Mandatory)][hashtable]$Answer, [string]$Heading = 'Summary')
+    Write-Host "`n$Heading" -ForegroundColor Cyan
+    [pscustomobject][ordered]@{
+        Name                 = $Answer.Name
+        Mode                 = $Answer.Mode -eq 'Update' ? 'Can make changes' : 'Report only'
+        Title                = $Answer.Title
+        Description          = $Answer.Description
+        Details              = $Answer.Details
+        Deck                 = $Answer.Deck
+        Category             = $Answer.Category
+        Author               = $Answer.Author
+        License              = 'MIT'
+        'Read permissions'   = $Answer.ReadPermissions ? $Answer.ReadPermissions -join ', ' : 'Add later'
+        'Update permissions' = $Answer.UpdatePermissions ? $Answer.UpdatePermissions -join ', ' : ($Answer.Mode -eq 'Update' ? 'Add later' : 'None')
+        'PowerShell modules' = $Answer.RequiredModules ? ($Answer.RequiredModules | ForEach-Object { "$($_.Name) $($_.Version)" }) -join ', ' : 'Add later'
+        Options              = $Answer.ToDo ? 'Your agent adds them from Details' : ($Answer.Parameters.Name -join ', ')
+    } | Format-List | Out-String | Write-Host
+    Get-ConnectionWarning -Answer $Answer | ForEach-Object { Write-Host "Note: $_" -ForegroundColor Yellow }
+}
+
+function New-ModuleFromCsv {
+    # Checks the whole file first, and stops if anything is wrong. Then it shows one module at a time, and creates it after a y.
+    param([Parameter(Mandatory)][string]$Path)
+    try { $list = @(Import-ModuleList -Path (Convert-Path -LiteralPath $Path)) }
+    catch { return Write-Host "$($_.Exception.Message) Nothing was created." -ForegroundColor Yellow }
+    $wrong = @($list | Where-Object Problems)
+    if ($wrong) {
+        Write-Host "`nCorrect these in the file, then start again. Row is the row number in Excel." -ForegroundColor Yellow
+        foreach ($item in $wrong) { foreach ($problem in $item.Problems) { Write-Host "  Row $($item.Row), $($item.Name ? $item.Name : 'no name'). $problem" -ForegroundColor Yellow } }
+        return Write-Host "Stopped. $($wrong.Count) of $($list.Count) rows need a correction. Nothing was created."
+    }
+    Write-Host "`nThe file is complete: $($list.Count) row$($list.Count -eq 1 ? '' : 's') checked, no problems found."
+
+    if ($list | Where-Object { !$_.Existing -and !$_.Answer.Author }) {
+        Write-Host "`nThe author is public on GitHub. Use a name or a company, not an email address." -ForegroundColor Cyan
+        $author = Read-Answer 'Author, for every row without one' -Check { param($text) Test-AnswerText $text -MaximumLength 60 }
+        foreach ($item in $list | Where-Object { !$_.Answer.Author }) { $item.Answer.Author = $author }
+    }
+
+    $created = @()
+    $skipped = $existing = $place = 0
+    foreach ($item in $list) {
+        $place++
+        if ($item.Existing) {
+            Write-Host "`n$($item.Name) already exists in the $($item.Existing) deck. Going on to the next row." -ForegroundColor Yellow
+            $existing++
+            continue
+        }
+        Show-ModuleSummary -Answer $item.Answer -Heading "Module $place of $($list.Count), row $($item.Row) in Excel"
+        $confirm = Read-Answer 'Create this module? y, n for the next one, or q to stop' -Check { param($text) if ($text -notin 'y', 'n', 'q') { 'Type y, n or q.' } }
+        if ($confirm -eq 'q') { break }
+        if ($confirm -eq 'n') { $skipped++; continue }
+        try { $created += New-FlightDeckModule -Answer $item.Answer }
+        catch {
+            Write-Host "$($item.Name) was not created. $($_.Exception.Message)" -ForegroundColor Red
+            break
+        }
+        Write-Host "Created $($created[-1])" -ForegroundColor Green
+    }
+    $rest = $list.Count - $created.Count - $skipped - $existing
+    Write-Host "`nCreated: $($created.Count). Skipped: $skipped. Already existed: $existing. Not done: $rest." -ForegroundColor Cyan
+    if (!$created) { return }
+    Write-Host "`nNext, in your AI agent, build one module at a time:"
+    Write-Host '1. Give it access to the folder of that module only, not to core, agents, outputs or the Flight Deck folder.'
+    Write-Host '2. Give it this instruction, with the name of the module:'
+    Write-Host "  Read SKILL.md in the $(Split-Path $created[0] -Leaf) folder and follow every step to build the module. Work only in that folder. Show me your plan before you write any code.`n" -ForegroundColor Cyan
+    Write-Host 'The modules already run in Flight Deck with sample data and show a Draft label. You can use the same file again later.'
+}
+
+Write-Host 'Create Flight Deck modules. Each one is created only after you confirm its summary.' -ForegroundColor Cyan
 $notice = @(Get-BuilderNotice -PublishedHash (Get-PublishedHash -Url (Get-FlightDeckConfig).HashFileUrl))
 if ($notice) { Write-Host "`n$($notice -join "`n")`n" -ForegroundColor Yellow }
-$answer = @{}
+if ($CsvPath) {
+    $problem = Test-CsvPath $CsvPath
+    if ($problem) { return Write-Host "$CsvPath. $problem" -ForegroundColor Yellow }
+}
+elseif ((Read-Choice 'How do you want to start?' @(@{ Label = 'Answer the questions, for one module'; Value = 'Questions' }, @{ Label = 'Read a CSV file, for one or more modules'; Value = 'Csv' })) -eq 'Csv') {
+    # Copy as path in Windows puts the path in quotes.
+    $CsvPath = (Read-Answer 'Path of the CSV file' -Check { param($text) Test-CsvPath $text.Trim('"', "'") }).Trim('"', "'")
+}
+if ($CsvPath) { return New-ModuleFromCsv -Path $CsvPath }
 
+$answer = @{}
 $meaning = @{ Get = 'only reports'; Set = 'changes something that exists'; Add = 'adds something to an existing item'; New = 'creates something'; Remove = 'deletes something or takes it away' }
 $prefixes = Get-ModulePrefix
 $prefix = Read-Choice 'What will the script do? If it does several things, choose the most serious. Remove is the most serious.' @($prefixes.Keys | ForEach-Object { @{ Label = "$_-  $($meaning[$_])"; Value = $_ } })
@@ -103,23 +195,7 @@ $answer.Parameters = @(
     }
 )
 
-Write-Host "`nSummary" -ForegroundColor Cyan
-[pscustomobject][ordered]@{
-    Name                 = $answer.Name
-    Mode                 = $answer.Mode -eq 'Update' ? 'Can make changes' : 'Report only'
-    Title                = $answer.Title
-    Description          = $answer.Description
-    Details              = $answer.Details
-    Deck                 = $answer.Deck
-    Category             = $answer.Category
-    Author               = $answer.Author
-    License              = 'MIT'
-    'Read permissions'   = $answer.ReadPermissions ? $answer.ReadPermissions -join ', ' : 'Add later'
-    'Update permissions' = $answer.UpdatePermissions ? $answer.UpdatePermissions -join ', ' : ($answer.Mode -eq 'Update' ? 'Add later' : 'None')
-    'PowerShell modules' = $answer.RequiredModules ? ($answer.RequiredModules | ForEach-Object { "$($_.Name) $($_.Version)" }) -join ', ' : 'Add later'
-    Options              = $answer.Parameters.Name -join ', '
-} | Format-List | Out-String | Write-Host
-Get-ConnectionWarning -Answer $answer | ForEach-Object { Write-Host "Note: $_" -ForegroundColor Yellow }
+Show-ModuleSummary -Answer $answer
 
 $confirm = Read-Answer 'Create this module? y or n' -Check { param($text) if ($text -notin 'y', 'n') { 'Type y or n.' } }
 if ($confirm -ne 'y') { return Write-Host 'Stopped. Nothing was created.' }

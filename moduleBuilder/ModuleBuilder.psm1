@@ -7,6 +7,9 @@ Import-Module (Join-Path $script:FlightDeckRoot 'core/FlightDeck.psm1')
 # Names that Flight Deck or PowerShell already uses on every script.
 $script:ReservedParameter = @('Tenant', 'LogPath', 'ReportPath') + [Management.Automation.Cmdlet]::CommonParameters + [Management.Automation.Cmdlet]::OptionalCommonParameters
 
+# Options in a CSV file are plain text in Details, so the agent adds them. The Draft label stays until that is done.
+$script:OptionToDo = 'Add the options that Details describes to Parameters and to the script. Give each text option a rule. If there are no options, remove this line.'
+
 function ConvertTo-ModuleName {
     # Joins the prefix and name, and makes the first letter a capital. A prefix typed again with the name is dropped.
     param([Parameter(Mandatory)][string]$Prefix, [AllowEmptyString()][string]$Name)
@@ -102,6 +105,7 @@ function Get-ModuleToDo {
     }
     foreach ($option in $Answer.Parameters | Where-Object { $_.Type -eq 'Text' -and !$_.Pattern -and !$_.Choices }) { "Add Choices, or a Pattern and a Hint, to the option $($option.Name). They say what the tech can type." }
     if (!$Answer.RequiredModules) { 'Add the PowerShell modules that the module needs to RequiredModules. Leave it empty if it needs none.' }
+    $Answer.ToDo | Where-Object { $_ }
 }
 
 function Test-OptionName {
@@ -175,6 +179,125 @@ function Expand-Template {
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][hashtable]$Value, [Parameter(Mandatory)][string]$Kind)
     $text = Select-TemplateBlock -Kind $Kind -Text ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $Name)).Replace("`r`n", "`n"))
     [regex]::Replace($text, '\{\{(\w+)\}\}', { param($match) if (!$Value.ContainsKey($match.Groups[1].Value)) { throw "The template $Name uses $($match.Value), which has no value." }; $Value[$match.Groups[1].Value] })
+}
+
+function ConvertTo-ModuleTitle {
+    # Makes a title from the module name, for a row without one. Get-UserMfaStatus gives User MFA Status.
+    param([Parameter(Mandatory)][string]$Name)
+    $prefix, $rest = $Name -split '-', 2
+    $words = ($rest -creplace '(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])', ' ' -replace '[_-]+', ' ').Trim()
+    foreach ($term in 'MFA', 'DNS', 'LAPS', 'BitLocker', 'OneDrive', 'SharePoint', 'Sign-in') {
+        # Bit Locker and Sign In were split above, so a space or - inside the term is optional here.
+        $pattern = ($term -creplace '-|(?<=[a-z])(?=[A-Z])', '[ -]?')
+        $words = $words -replace "\b$pattern(s?)\b", "$term`$1"
+    }
+    $prefix -eq 'Get' ? $words : "$prefix $words"
+}
+
+function Read-CsvText {
+    # Reads a CSV file that can still be open in Excel. Excel saves it as UTF-8 or in the older Windows format, so both work.
+    param([Parameter(Mandatory)][string]$Path)
+    $stream = [IO.FileStream]::new($Path, 'Open', 'Read', 'ReadWrite, Delete')
+    try {
+        $memory = [IO.MemoryStream]::new()
+        $stream.CopyTo($memory)
+    }
+    finally { $stream.Dispose() }
+    $bytes = $memory.ToArray()
+    try { $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes) }
+    catch [Text.DecoderFallbackException] { $text = [Text.Encoding]::GetEncoding(1252).GetString($bytes) }
+    $text.TrimStart([char]0xFEFF)
+}
+
+function Import-ModuleList {
+    # Reads a CSV file with one module in each row, and checks every row. It creates nothing.
+    # Returns one object for each row: its number in Excel, the answers, the problems, and the deck if the module exists already.
+    param([Parameter(Mandatory)][string]$Path)
+    $text = Read-CsvText -Path $Path
+    # Excel uses a semicolon in some countries.
+    $header = ($text -split '\r?\n', 2)[0]
+    $delimiter = $header.Split(';').Count -gt $header.Split(',').Count ? ';' : ','
+    # PowerShell skips a first line that starts with #, so a first column named #, such as a row number, gets another name.
+    if ($text.StartsWith('#')) { $text = "Number$($text.Substring(1))" }
+    try { $rows = @($text | ConvertFrom-Csv -Delimiter $delimiter) }
+    catch { throw "This file cannot be read as CSV. In Excel, save the sheet as CSV UTF-8. $($_.Exception.Message)" }
+    if (!$rows) { throw 'This file has no rows. The first line must have the column names, and each line after it is one module.' }
+
+    # The columns can be in any order. Letter case and spaces in the names do not matter.
+    $columns = @{}
+    foreach ($column in $rows[0].PSObject.Properties.Name) { $columns[($column -replace '[^A-Za-z]').ToLowerInvariant()] = $column }
+    $missing = @('Script name', 'Description', 'FlightDeck', 'Details' | Where-Object { !$columns.ContainsKey(($_ -replace ' ').ToLowerInvariant()) })
+    if ($missing) { throw "This file does not have the column$($missing.Count -eq 1 ? '' : 's') $($missing -join ', '). The first line must have the column names." }
+
+    $decks = @(Get-FlightDeck)
+    $existing = @{}
+    foreach ($module in Get-FlightDeckModule) { $existing[$module.Name] = $module.Deck }
+    $starter = @(Get-PermissionChoice -Mode 'ReadOnly')[0].Value
+    $required = @(@(Get-RequiredModuleChoice)[0].Value)
+    $number = 1
+    $list = @(foreach ($row in $rows) {
+            $number++
+            $cell = @{}
+            foreach ($key in 'scriptname', 'title', 'description', 'flightdeck', 'details', 'mode', 'needs', 'category', 'author') {
+                $cell[$key] = $columns.ContainsKey($key) ? "$($row.PSObject.Properties[$columns[$key]].Value)".Trim() : ''
+            }
+            # Excel can save empty rows at the end of a sheet. A row with only a number in it is empty too.
+            if (!($cell.Values | Where-Object { $_ })) { continue }
+            $problems = @()
+
+            $name = $cell.scriptname -replace '\.ps1$'
+            $prefix = @((Get-ModulePrefix).Keys) | Where-Object { $name -like "$_-*" }
+            if ($prefix) { $name = ConvertTo-ModuleName -Prefix $prefix -Name $name }
+            $problem = $name ? (Test-ModuleName -Name $name) : 'This cannot be empty.'
+            if ($problem) { $problems += "Script name: $problem" }
+
+            # The prefix sets the mode, so the Mode column can only agree with it.
+            $mode = $prefix ? (Get-ModulePrefix)[$prefix] : ''
+            if ($cell.mode -and $cell.mode -notin 'Report', 'ReadOnly', 'Change', 'Update') { $problems += 'Mode: Use Report or Change, or leave it empty.' }
+            elseif ($cell.mode -and $mode -and ($cell.mode -in 'Report', 'ReadOnly') -ne ($mode -eq 'ReadOnly')) {
+                $problems += "Mode: $($cell.mode) does not match the prefix $prefix-. Get- only reports. The other prefixes make changes."
+            }
+
+            $title = $cell.title ? $cell.title : ($problem ? '' : (ConvertTo-ModuleTitle -Name $name))
+            if ($title) { $problem = Test-AnswerText $title -MaximumLength 50; if ($problem) { $problems += "Title: $problem" } }
+            $description = $cell.description -replace '\s*[\r\n]+\s*', ' '
+            $problem = Test-AnswerText $description -MaximumLength 200
+            if ($problem) { $problems += "Description: $problem" }
+
+            $details = @($cell.details -split '\r?\n|\r' | ForEach-Object Trim | Where-Object { $_ })
+            $problem = Test-AnswerText ($details -join "`n")
+            if ($problem) { $problems += "Details: $problem" }
+            # The agent sees only the details, so a need such as Intune goes there too, unless they already name it.
+            if ($cell.needs -and $cell.needs -notin 'Any', 'None') {
+                $problem = Test-AnswerText $cell.needs
+                if ($problem) { $problems += "Needs: $problem" }
+                elseif (!($details -join "`n").Contains($cell.needs, 'OrdinalIgnoreCase')) { $details += "Needs $($cell.needs -replace '\s*[\r\n]+\s*', ', ')." }
+            }
+
+            $deck = $decks | Where-Object { $cell.flightdeck -and ($_.Id -eq $cell.flightdeck -or $_.Title -eq $cell.flightdeck) } | Select-Object -First 1
+            if (!$deck) { $problems += "FlightDeck: $($cell.flightdeck ? "There is no deck $($cell.flightdeck)." : 'This cannot be empty.') Use one of these: $($decks.Title -join ', ')." }
+            $category = $cell.category ? (@(Get-ModuleCategory) | Where-Object { $_ -eq $cell.category }) : 'M365'
+            if (!$category) { $problems += "Category: Use $((Get-ModuleCategory) -join ', '), or leave it empty for M365." }
+            if ($cell.author) { $problem = Test-AnswerText $cell.author -MaximumLength 60; if ($problem) { $problems += "Author: $problem" } }
+
+            [pscustomobject]@{
+                Row      = $number
+                Name     = $name
+                Existing = $name -and $existing.ContainsKey($name) ? $existing[$name] : ''
+                Problems = $problems
+                Answer   = @{
+                    Name = $name; Mode = $mode; Title = $title; Description = $description; Details = $details -join "`n"
+                    Deck = "$($deck.Id)"; Category = "$category"; Author = $cell.author
+                    ReadPermissions = $starter.Read; UpdatePermissions = @(); RequiredModules = $required; Parameters = @()
+                    ToDo = @(if ($details -match '\b(options?|switch)\b') { $script:OptionToDo })
+                }
+            }
+        })
+    if (!$list) { throw 'Every row in this file is empty.' }
+    foreach ($group in $list | Where-Object Name | Group-Object Name | Where-Object Count -GT 1) {
+        foreach ($item in $group.Group) { $item.Problems += "Script name: $($item.Name) is in rows $($group.Group.Row -join ' and '). Each name can be used once." }
+    }
+    $list
 }
 
 function New-FlightDeckModule {
