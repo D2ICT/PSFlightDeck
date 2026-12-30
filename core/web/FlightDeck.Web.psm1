@@ -215,6 +215,11 @@ function Invoke-CheckedRun {
         return Show-PodeWebToast -Title 'Not in this session' -Message "This sign-in can only be used for $($session.ChangeModule). Click Close session, then sign in again."
     }
     if ($session.Run) { return Show-PodeWebToast -Title 'Already running' -Message 'Wait for the current script to finish, or stop it.' }
+    $problem = Get-ExchangeProblem -Session $session -Module $module
+    if ($problem) {
+        $session.Pending = $null
+        return Show-PodeWebToast -Title 'Cannot run' -Message $problem -Duration 10000
+    }
     $check = Get-ModuleCheck $module
     if ($session.Access -eq 'Change') {
         $problem = Get-ChangeProblem -Module $module -HashStatus $check
@@ -344,7 +349,7 @@ function New-ChangeSignInDialog {
     param([Parameter(Mandatory)]$Module)
     $tenant = ConvertTo-SafeHtml (Get-SharedItem 'session').Report.Tenant
     New-PodeWebModal -Name 'Sign in to make changes' -Id 'change-sign-in' -SubmitText 'Sign in to make changes' -CloseText 'Cancel' -Content @(
-        New-PodeWebRaw -Value "<p>Use an account that can make changes in <strong>$tenant</strong>. You do not choose the tenant again. A sign-in to any other tenant is refused.</p><p>This replaces your read-only sign-in and works for this module only. Nothing changes until you choose Apply changes.</p>$(Get-FactHtml ([ordered]@{ 'Extra access' = $Module.UpdatePermissions -join ', ' }))"
+        New-PodeWebRaw -Value "<p>Use an account that can make changes in <strong>$tenant</strong>. You do not choose the tenant again. A sign-in to any other tenant is refused.</p><p>This replaces your read-only sign-in and works for this module only. Nothing changes until you choose Apply changes.</p>$((Test-ExchangeModule $Module) ? '<p>A second Microsoft window opens for Exchange Online. Use the same account.</p>' : '')$(Get-FactHtml ([ordered]@{ 'Extra access' = @($Module.UpdatePermissions) + @($Module.ExchangeUpdateCommands) -join ', ' }))"
     ) -ScriptBlock { Connect-ForChanges } | Add-PodeWebClass -Value 'fd-risk'
 }
 
@@ -487,6 +492,7 @@ function Get-UpdateNoteHtml {
     param([Parameter(Mandatory)]$Item, [bool]$Edited)
     if ($Edited) { "<p class='fd-warn'>Edited on this PC. Updating replaces the edits and keeps a copy.</p>" }
     if ($Item.NewPermissions) { "<p class='fd-warn'>Needs more permissions: $(ConvertTo-SafeHtml ($Item.NewPermissions -join ', ')). An admin may have to approve them in each tenant. Sign in again after you install it.</p>" }
+    if ($Item.NewExchange) { "<p class='fd-warn'>Reads from Exchange Online with: $(ConvertTo-SafeHtml ($Item.NewExchange -join ', ')). It needs the ExchangeOnlineManagement PowerShell module, and one more sign-in in each session.</p>" }
     if ($Item.Blocked) { "<p class='fd-warn'>$(ConvertTo-SafeHtml $Item.Blocked)</p>" }
 }
 
@@ -625,6 +631,19 @@ function Get-ModuleTextHtml {
     $details = "$($Module.Details)".Trim()
     if (!$details -or $details -eq "$($Module.Description)".Trim()) { return }
     "<details class='fd-details'><summary><span class='fd-show'>Show details</span><span class='fd-hide'>Hide details</span></summary><p>$((ConvertTo-SafeHtml $details) -replace '\r?\n', '<br>')</p></details>"
+}
+
+function Get-ModuleFact {
+    # The facts next to Run report: what the module can read and change, and where.
+    param([Parameter(Mandatory)]$Module)
+    $facts = [ordered]@{ Version = $Module.Version; Mode = $Module.Mode -eq 'Update' ? 'Can make changes, after you approve' : 'Report only' }
+    $read = @($Module.ReadPermissions | Where-Object { $_ }) -join ', '
+    if ($read -or !(Test-ExchangeModule $Module)) { $facts['Read access'] = $read }
+    if ($Module.UpdatePermissions) { $facts['Update access'] = $Module.UpdatePermissions -join ', ' }
+    if ($Module.ExchangeReadCommands) { $facts['Exchange Online, read'] = $Module.ExchangeReadCommands -join ', ' }
+    if ($Module.ExchangeUpdateCommands) { $facts['Exchange Online, change'] = $Module.ExchangeUpdateCommands -join ', ' }
+    $facts['Script'] = Split-Path $Module.Script -Leaf
+    $facts
 }
 
 function Get-FactHtml {

@@ -93,9 +93,13 @@ This example is a report with one option:
 | `Mode` | Yes | `ReadOnly` for a name that starts with `Get-`. `Update` for `Set-`, `Add-`, `New-` and `Remove-` | Shows Report only or Can make changes. For now, every run is report-only |
 | `ReadPermissions` | Yes | Microsoft Graph permissions with `Read` or `ReadBasic` in the name. Use the least access that works | Requested at sign-in |
 | `UpdatePermissions` | For `Update` | Empty for `ReadOnly` | Shown on the module's page. Not requested yet |
-| `RequiredModules` | Yes | The name and lowest version of each PowerShell module. Use `@()` if there are none | Checked before the script starts. The run fails with an install command if one is missing |
+| `ExchangeReadCommands` | For Exchange Online | The full name of each Exchange Online command that the script uses to read, such as `Get-Mailbox`. Each must start with `Get-`. `*` is not allowed | Flight Deck signs in to Exchange Online at the first run and loads only these commands. Shown on the module's page |
+| `ExchangeUpdateCommands` | For Exchange Online, in an `Update` module | The full name of each Exchange Online command that makes a change, such as `Add-MailboxPermission` | Loaded only after Sign in to make changes. Shown on the module's page |
+| `RequiredModules` | Yes | The name and lowest version of each PowerShell module. Use `@()` if there are none. Leave out `ExchangeOnlineManagement`, because Flight Deck adds it | Checked before the script starts. The run fails with an install command if one is missing |
 | `MinimumCoreVersion` | No | Three numbers, such as `0.2.0`. The lowest core version that the module works with. Add it if the module uses something that an older core does not have | The Updates page does not install the module on an older core, and an older core does not run it |
 | `Parameters` | No | See below | The options above Run report |
+
+A module that uses Exchange Online needs `MinimumCoreVersion` `0.6.0` or later, also when it only reports. If it needs nothing from Microsoft Graph, use `ReadPermissions = @()`. An `Update` module needs `UpdatePermissions`, `ExchangeUpdateCommands` or both.
 
 Each entry in `Parameters` is one option for the tech:
 

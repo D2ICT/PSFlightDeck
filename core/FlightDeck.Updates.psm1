@@ -95,6 +95,8 @@ function Find-ModuleUpdate {
     $config = Get-FlightDeckConfig
     # The permissions that sign-in already asks for. Only others need a new approval.
     $asked = @($config.ReadPermissions) + @($installed | Where-Object { !$_.Problem -and !$_.Draft } | ForEach-Object ReadPermissions)
+    # Exchange Online needs no approval, but the tech must know that the module uses it, and with which commands.
+    $askedExchange = @($installed | Where-Object { !$_.Problem -and !$_.Draft } | ForEach-Object ExchangeReadCommands)
     foreach ($published in Get-PublishedModule $PublishedHash) {
         $here = $installed | Where-Object Name -EQ $published.Name | Select-Object -First 1
         if ($here -and ($here.Deck -ne $published.Deck -or $here.Draft -or !($here.Version -as [version]) -or [version]$here.Version -ge [version]$published.Version)) { continue }
@@ -115,6 +117,7 @@ function Find-ModuleUpdate {
             Installed      = $here ? $here.Version : ''
             Available      = $published.Version
             NewPermissions = @($details.Config.ReadPermissions | Where-Object { $_ -and $_ -notin $asked })
+            NewExchange    = @($details.Config.ExchangeReadCommands | Where-Object { $_ -and $_ -notin $askedExchange })
             Blocked        = $blocked
         }
     }

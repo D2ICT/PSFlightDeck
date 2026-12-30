@@ -85,9 +85,52 @@ $connect = {
     }
 }
 
+$connectExchange = {
+    # Signs in to Exchange Online with the account of this session. Returns the problem if there is one, or a warning about the account.
+    param([hashtable]$Module, [string[]]$Commands, [string]$Folder, [string]$Account, [string]$TenantId, [string[]]$Domains, [string]$Access)
+    $ErrorActionPreference = 'Stop'
+    if (!(Get-Module -ListAvailable $Module.Name | Where-Object Version -GE $Module.Version)) {
+        return @{ Happened = "$($Module.Name) $($Module.Version) or later is not installed."; Action = "In PowerShell, run: Install-PSResource -Name $($Module.Name) -Version $($Module.Version). Then run the module again." }
+    }
+    try {
+        if (!(Get-Module $Module.Name)) { Import-Module $Module.Name -MinimumVersion $Module.Version }
+        # An earlier sign-in was stopped, or it did not load the commands that this module needs.
+        if (Get-ConnectionInformation) { Disconnect-ExchangeOnline -Confirm:$false *>&1 | Out-Null }
+        # Microsoft's module writes the commands of this account to a temporary folder. In a folder of our own, Flight Deck can delete them after a forced stop.
+        [void][IO.Directory]::CreateDirectory($Folder)
+        # The Get-EXO commands are part of the PowerShell module, so they are not loaded by name.
+        $load = @($Commands | Where-Object { $_ -notlike 'Get-EXO*' })
+        Connect-ExchangeOnline -UserPrincipalName $Account -CommandName $load -EXOModuleBasePath ($Folder + [IO.Path]::DirectorySeparatorChar) -ShowBanner:$false *>&1 | Out-Null
+        $connection = @(Get-ConnectionInformation)
+        if (!$connection) { throw 'There is no connection.' }
+    }
+    catch { return @{ Happened = 'The sign-in to Exchange Online did not work.'; Action = "Run the module again, and sign in as $Account."; Detail = $_.Exception.Message } }
+
+    # Nothing runs unless this is the tenant and the account of the first sign-in.
+    $close = @{ Happened = 'Exchange Online opened a different tenant or account.'; Action = "Sign in again, and use the same account in both Microsoft windows. Nothing was read."; Close = 'The session was closed, because Exchange Online opened a different tenant or account. Sign in again, and use the same account in both Microsoft windows.' }
+    if ($connection.Count -ne 1 -or "$($connection[0].TenantID)" -ne $TenantId -or "$($connection[0].UserPrincipalName)" -ne $Account) { return $close }
+    try { $accepted = @(Get-AcceptedDomain -ErrorAction Stop | ForEach-Object { "$($_.DomainName)" }) }
+    catch { return @{ Happened = 'Flight Deck could not check the tenant in Exchange Online.'; Action = 'Use a Global Reader account for reports, or an Exchange Administrator to make changes. Then run the module again.'; Detail = $_.Exception.Message } }
+    if (!$accepted -or ($accepted | Where-Object { $_ -notin $Domains })) { return $close }
+
+    # Exchange Online has no read-only sign-in, and it also gives a reader some commands that make changes, for their own mailbox.
+    # So look at the roles, and not at the commands.
+    $warning = ''
+    if ($Access -ne 'Change') {
+        try {
+            $roles = @(Get-ManagementRoleAssignment -RoleAssignee $Account -ErrorAction Stop | ForEach-Object { "$($_.Role)" } | Sort-Object -Unique)
+            if (!$roles) { throw 'No roles were returned.' }
+            $changing = @($roles | Where-Object { $_ -notlike 'View-Only *' })
+            if ($changing) { $warning = "This account can make changes in Exchange Online ($(@($changing | Select-Object -First 3) -join ', ')$($changing.Count -gt 3 ? " and $($changing.Count - 3) more" : '')). Use a Global Reader account for reports." }
+        }
+        catch { $warning = 'Flight Deck could not check whether this account can make changes in Exchange Online. Use a Global Reader account for reports.' }
+    }
+    @{ Warning = $warning }
+}
+
 $runModule = {
     # Returns Pass, Pass with warnings or Fail. The reason for a failure goes in the log.
-    param([string]$Script, [hashtable]$Parameters, [string]$LogPath, [object[]]$RequiredModules, [string]$Mode, [object[]]$Approved)
+    param([string]$Script, [hashtable]$Parameters, [string]$LogPath, [object[]]$RequiredModules, [string]$Mode, [object[]]$Approved, [string[]]$ExchangeCommands)
     $ErrorActionPreference = 'Stop'
     Clear-FlightDeckFailedItem
     Clear-FlightDeckChange
@@ -104,6 +147,14 @@ $runModule = {
         }
         if (!$loaded) { Import-Module $required.Name -MinimumVersion $required.Version }
     }
+    # Exchange Online leaves out the commands that the account's role does not allow.
+    $absent = @($ExchangeCommands | Where-Object { $_ -and !(Get-Command $_ -ErrorAction Ignore) })
+    if ($absent) {
+        Write-RunFailure -LogPath $LogPath -Happened "This account cannot use $($absent -join ', ') in Exchange Online." -Action 'Sign in with an account that has the role in the README of this module.'
+        return 'Fail'
+    }
+    # The commands of Exchange Online read this setting from the session, not from the script. Without it, a script would carry on after an error.
+    $global:ErrorActionPreference = $ExchangeCommands ? 'Stop' : 'Continue'
     $firstError = $null
     # -WhatIf is always passed, unless the tech approved the changes of a preview. Only those changes can then be made.
     $safety = @{ WhatIf = $true }
@@ -128,6 +179,8 @@ $runModule = {
 }
 
 $signOut = {
+    # If one service gives an error, the other one is still signed out.
+    try { if ((Get-Module ExchangeOnlineManagement) -and (Get-ConnectionInformation)) { Disconnect-ExchangeOnline -Confirm:$false *>&1 | Out-Null } } catch { Write-Verbose 'Exchange Online was not signed out. Ending the process removes its tokens.' }
     if ((Get-Module Microsoft.Graph.Authentication) -and (Get-MgContext)) { Disconnect-MgGraph | Out-Null }
 }
 
@@ -152,6 +205,7 @@ function Complete-Work {
     if ($Work.Name -eq 'connect') {
         if ($failure) { Send-Message @{ type = 'failed'; message = $failure }; return $false }
         $details = $result[0]
+        $script:account = @{ Account = $details.Account; TenantId = $details.TenantId; Domains = $details.Domains }
         Send-Message @{ type = 'connected'; account = $details.Account; tenant = $details.Tenant; tenantName = $details.TenantName; tenantId = $details.TenantId; domains = $details.Domains; warning = $details.Warning; missing = $details.Missing }
         return $true
     }
@@ -167,9 +221,34 @@ function Complete-Work {
     return $true
 }
 
+function Complete-ExchangeSignIn {
+    # Returns $true when the module can start. If not, the run ends here with the reason in its log.
+    param([hashtable]$Work)
+    $LogPath = Join-Path $Work.RunPath 'log.txt'
+    try { $answer = @($Work.Shell.EndInvoke($Work.Handle))[-1] }
+    catch { $answer = @{ Happened = 'The sign-in to Exchange Online did not work.'; Action = 'Run the module again.'; Detail = Get-ErrorText $_ } }
+    $Work.Shell.Dispose()
+    if ($Work.StopTime) { $answer = @{ Happened = 'Stopped by the tech.' } }
+    if ($answer -and !$answer.Happened) {
+        Write-FlightDeckLog -LogPath $LogPath -Message 'Signed in to Exchange Online'
+        if ($answer.Warning) { Write-FlightDeckLog -LogPath $LogPath -Level Warning -Message $answer.Warning }
+        Send-Message @{ type = 'exchange'; warning = "$($answer.Warning)" }
+        return $true
+    }
+    Write-RunFailure -LogPath $LogPath -Happened ($answer.Happened ?? 'The sign-in to Exchange Online did not work.') -Action "$($answer.Action)" -Detail "$($answer.Detail)"
+    Complete-FlightDeckRun -RunPath $Work.RunPath -RunResult 'Fail'
+    Send-Message @{ type = 'runDone'; result = 'Fail'; changes = @(); closeReason = "$($answer.Close)" }
+    return $false
+}
+
 $reader = [IO.StreamReader]::new([Console]::OpenStandardInput())
 $next = $reader.ReadLineAsync()
 $work = $null
+$account = @{}
+# The commands that the last sign-in to Exchange Online asked for. It happens when the first module needs it, and once for each session.
+$loaded = @()
+$exchangeFolder = ''
+$waiting = $null
 $open = $true
 while ($open) {
     if ($next.Wait(200)) {
@@ -179,13 +258,25 @@ while ($open) {
         # DateKind keeps a value that looks like a date as it was typed or read.
         $command = $line | ConvertFrom-Json -AsHashtable -DateKind String
         switch ($command.action) {
-            'connect' { $work = Start-Work -Name 'connect' -Script $connect -Parameters @{ Tenant = $command.tenant; TenantId = $command.tenantId; Access = $command.access; Scopes = $command.scopes; GraphModule = $command.graphModule } }
+            'connect' {
+                $access = $command.access
+                $work = Start-Work -Name 'connect' -Script $connect -Parameters @{ Tenant = $command.tenant; TenantId = $command.tenantId; Access = $command.access; Scopes = $command.scopes; GraphModule = $command.graphModule }
+            }
             'run' {
-                $parameters = @{ Script = $command.script; Parameters = $command.parameters; LogPath = (Join-Path $command.runPath 'log.txt'); RequiredModules = @($command.requiredModules); Mode = $command.mode; Approved = @($command.approved) }
-                $work = Start-Work -Name 'run' -Script $runModule -Parameters $parameters -RunPath $command.runPath -Mode $command.mode
+                $parameters = @{ Script = $command.script; Parameters = $command.parameters; LogPath = (Join-Path $command.runPath 'log.txt'); RequiredModules = @($command.requiredModules); Mode = $command.mode; Approved = @($command.approved); ExchangeCommands = @($command.exchange.needed) }
+                $waiting = @{ Name = 'run'; Script = $runModule; Parameters = $parameters; RunPath = $command.runPath; Mode = $command.mode }
+                if ($command.exchange -and ($command.exchange.needed | Where-Object { $_ -notin $loaded })) {
+                    $loaded = @()
+                    $exchangeFolder = $command.exchange.folder
+                    Write-FlightDeckLog -LogPath $parameters.LogPath -Message "Signing in to Exchange Online as $($account.Account). The Microsoft window can be behind your browser"
+                    $signIn = $account + @{ Module = $command.exchange.module; Commands = $command.exchange.commands; Folder = $command.exchange.folder; Access = $access }
+                    $work = Start-Work -Name 'exchange' -Script $connectExchange -Parameters $signIn -RunPath $command.runPath -Mode $command.mode
+                    $asked = @($command.exchange.commands)
+                }
+                else { $work = Start-Work @waiting }
             }
             'stop' {
-                if ($work -and $work.Name -eq 'run' -and !$work.StopTime) {
+                if ($work -and $work.Name -ne 'connect' -and !$work.StopTime) {
                     $work.StopTime = Get-Date
                     [void]$work.Shell.BeginStop($null, $null)
                 }
@@ -194,23 +285,33 @@ while ($open) {
         }
     }
     if ($work -and $work.Handle.IsCompleted) {
-        if (!(Complete-Work $work)) { $open = $false }
+        $finished = $work
         $work = $null
+        if ($finished.Name -eq 'exchange') {
+            if (Complete-ExchangeSignIn $finished) { $loaded = $asked; $work = Start-Work @waiting }
+        }
+        elseif (!(Complete-Work $finished)) { $open = $false }
     }
     # A script that will not stop is ended with its process. That also ends the session.
     if ($work -and $work.StopTime -and (Get-Date) -gt $work.StopTime.AddSeconds(15)) { $open = $false }
 }
 
-if ($work -and $work.Name -eq 'run') {
+# Flight Deck ends this process 12 seconds after Close session.
+$limit = (Get-Date).AddSeconds(10)
+if ($work -and $work.Name -ne 'connect') {
     if (!$work.StopTime) { $work.StopTime = Get-Date }
     $stopping = $work.Shell.BeginStop($null, $null)
-    if ($stopping.AsyncWaitHandle.WaitOne(5000)) { [void](Complete-Work $work); $work = $null }
+    if ($stopping.AsyncWaitHandle.WaitOne(5000)) { [void]($work.Name -eq 'exchange' ? (Complete-ExchangeSignIn $work) : (Complete-Work $work)); $work = $null }
 }
 if (!$work) {
     # Sign out properly when nothing is running. Otherwise ending the process removes the tokens.
     $shell = [powershell]::Create()
     $shell.Runspace = $runspace
     $handle = $shell.AddScript($signOut.ToString()).BeginInvoke()
-    [void]$handle.AsyncWaitHandle.WaitOne(5000)
+    [void]$handle.AsyncWaitHandle.WaitOne([int][math]::Max(1000, ($limit - (Get-Date)).TotalMilliseconds))
+}
+# Flight Deck deletes this folder too, after it ends this process. This is for when Flight Deck itself has ended.
+if ($exchangeFolder -and [IO.Directory]::Exists($exchangeFolder)) {
+    try { [IO.Directory]::Delete($exchangeFolder, $true) } catch { Write-Verbose 'The temporary folder is still in use.' }
 }
 [Environment]::Exit(0)

@@ -197,9 +197,6 @@ Start-PodeServer -Threads 4 -ScriptBlock {
             New-PodeWebRaw -Value "<div class='fd-note fd-$($check.Status.ToLowerInvariant())'><strong>$(Get-CheckLabel $check.Status).</strong> $(ConvertTo-SafeHtml $notes[$check.Status])</div>"
 
             if ($module.Mode -eq 'Update') { New-PodeWebRaw -Value (Get-StepHtml -Current 1) }
-            $facts = [ordered]@{ Version = $module.Version; Mode = $module.Mode -eq 'Update' ? 'Can make changes, after you approve' : 'Report only'; 'Read access' = $module.ReadPermissions -join ', ' }
-            if ($module.UpdatePermissions) { $facts['Update access'] = $module.UpdatePermissions -join ', ' }
-            $facts['Script'] = Split-Path $module.Script -Leaf
             New-PodeWebGrid -Id 'module-grid' -Cells @(
                 New-PodeWebCell -Width '6' -Content @(
                     New-PodeWebForm -Name 'Run' -Id "run-form-$($module.Name)" -SubmitText 'Run report' -ArgumentList $module.Name -Content @(
@@ -214,9 +211,9 @@ Start-PodeServer -Threads 4 -ScriptBlock {
                         Invoke-FormRun -Name $Name -Data $WebEvent.Data
                     }
                     New-PodeWebButton -Name 'View script' -Id "view-$($module.Name)" -Colour Light -ArgumentList $module.Name -ScriptBlock { param($Name) Show-PodeWebModal -Id "script-$Name" }
-                    New-PodeWebRaw -Value "<p class='fd-soft'>$($module.Mode -eq 'Update' ? 'Starts with step 1. It lists what is there now and changes nothing.' : 'Reads data only. It cannot change the tenant.')</p>"
+                    New-PodeWebRaw -Value "<p class='fd-soft'>$($module.Mode -eq 'Update' ? 'Starts with step 1. It lists what is there now and changes nothing.' : 'Reads data only. It cannot change the tenant.')$((Test-ExchangeModule $module) ? ' The first run in a session opens a second Microsoft window, for Exchange Online. Use the same account.' : '')</p>"
                 )
-                New-PodeWebCell -Width '6' -Content (New-PodeWebRaw -Value (Get-FactHtml $facts))
+                New-PodeWebCell -Width '6' -Content (New-PodeWebRaw -Value (Get-FactHtml (Get-ModuleFact $module)))
             )
             New-PodeWebModal -Name (Split-Path $module.Script -Leaf) -Id "script-$($module.Name)" -Size Large -CloseText 'Close' -Content @(
                 # The invoke script first, then the config and functions it uses.

@@ -4,7 +4,7 @@
 function New-TenantSession {
     # Access is Read or Change. Checked is $true once the tenant is known on this PC, or the tech said that it is the right one.
     # Report is the last finished report of this session. Preview is the last finished preview, with the changes that it lists.
-    [hashtable]::Synchronized(@{ Access = 'Read'; Checked = $false; ChangeModule = ''; Report = $null; Preview = $null; Status = 'None'; Tenant = ''; TenantName = ''; TenantId = ''; Domains = @(); Account = ''; Warning = ''; Message = ''; Process = $null; Reader = $null; Run = $null; Pending = $null; LastActivity = Get-Date })
+    [hashtable]::Synchronized(@{ Access = 'Read'; Checked = $false; ChangeModule = ''; Report = $null; Preview = $null; Status = 'None'; Tenant = ''; TenantName = ''; TenantId = ''; Domains = @(); Account = ''; Warning = ''; Message = ''; Process = $null; Reader = $null; Run = $null; Pending = $null; ExchangeFolder = ''; LastActivity = Get-Date })
 }
 
 function Send-SessionCommand {
@@ -85,7 +85,12 @@ function Update-TenantSession {
                     $Session.Pending = $null
                     $Session.Status = 'Failed'
                 }
-                'runDone' { Complete-SessionRun -Session $Session -Result $message.result -Change @($message.changes) }
+                'exchange' { if ($message.warning) { $Session.Warning = "$($Session.Warning) $($message.warning)".Trim() } }
+                'runDone' {
+                    Complete-SessionRun -Session $Session -Result $message.result -Change @($message.changes)
+                    # The Exchange Online sign-in was for another tenant or account, so this session must not be used again.
+                    if ($message.closeReason) { $Session.CloseReason = $message.closeReason }
+                }
             }
         }
         if (!$Session.Reader -or $Session.Process.HasExited) {
@@ -141,6 +146,30 @@ function Get-ChangeProblem {
     if (!($Module.MinimumCore -as [version]) -or [version]$Module.MinimumCore -lt [version]'0.4.0') { return 'This module was made for an older Flight Deck and does not follow the approved list of changes. Its author must update it for core 0.4.0.' }
 }
 
+function Test-ExchangeModule {
+    # True when the module uses Exchange Online.
+    param([Parameter(Mandatory)]$Module)
+    [bool]@(@($Module.ExchangeReadCommands) + @($Module.ExchangeUpdateCommands) | Where-Object { $_ })
+}
+
+function Get-ExchangeProblem {
+    # Why the connected account cannot use a module that needs Exchange Online, or nothing when it can.
+    param([Parameter(Mandatory)][hashtable]$Session, [Parameter(Mandatory)]$Module)
+    if (!(Test-ExchangeModule $Module)) { return }
+    # A partner or guest account belongs to another tenant, so its domain is not one of this tenant. Nobody has tested that with Exchange Online yet.
+    $domain = "$($Session.Account)".Split('@')[-1]
+    if ($Session.Account -like '*#EXT#*' -or $domain -notin $Session.Domains) { return 'This module uses Exchange Online, and Flight Deck cannot do that with a partner or guest account yet. Sign in with an account that belongs to this tenant.' }
+}
+
+function Get-ExchangeCommand {
+    # The commands to load at the sign-in to Exchange Online. A read-only session loads what every module needs to read, so that
+    # the tech signs in once. A session that can make changes loads only the commands of its own module.
+    param([Parameter(Mandatory)][hashtable]$Session, [Parameter(Mandatory)]$Module)
+    $commands = @((Get-FlightDeckConfig).ExchangeReadCommands) + @($Module.ExchangeReadCommands)
+    $commands += $Session.Access -eq 'Change' ? @($Module.ExchangeUpdateCommands) : @(Get-FlightDeckModule | Where-Object { !$_.Problem -and !$_.Draft } | ForEach-Object ExchangeReadCommands)
+    @($commands | Where-Object { $_ } | Sort-Object -Unique)
+}
+
 function Get-FileSnapshot {
     # The module's files as one text, to see if a file changed between the preview and Apply changes.
     param([Parameter(Mandatory)]$Module)
@@ -166,6 +195,10 @@ function Close-TenantSession {
             catch [InvalidOperationException], [IO.IOException] { Write-Verbose 'The session process had already ended.' }
             $process.Dispose()
         }
+        # After a forced stop, the temporary module of the Exchange Online sign-in is still there. The folder belongs to this session only.
+        if ($Session.ExchangeFolder -and (Test-Path -LiteralPath $Session.ExchangeFolder)) {
+            try { Remove-Item -LiteralPath $Session.ExchangeFolder -Recurse -Force -ErrorAction Stop } catch { Write-Warning "Could not delete the temporary folder $($Session.ExchangeFolder). It holds Microsoft's Exchange commands, and no sign-in. You can delete it." }
+        }
         if ($Session.Run) {
             $record = Read-SharedFile (Join-Path $Session.Run.Path 'run.json') | ConvertFrom-Json
             if (!$record.result) {
@@ -173,7 +206,7 @@ function Close-TenantSession {
                 Complete-FlightDeckRun -RunPath $Session.Run.Path -RunResult Fail
             }
         }
-        foreach ($name in 'Tenant', 'TenantName', 'TenantId', 'Account', 'Warning', 'Message', 'ChangeModule', 'CloseReason') { $Session[$name] = '' }
+        foreach ($name in 'Tenant', 'TenantName', 'TenantId', 'Account', 'Warning', 'Message', 'ChangeModule', 'CloseReason', 'ExchangeFolder') { $Session[$name] = '' }
         $Session.Domains = @()
         $Session.Access = 'Read'
         $Session.Checked = $false
@@ -212,6 +245,8 @@ function Start-SessionRun {
             $approved = $preview.Changes
             $Options = $preview.Options
         }
+        $problem = Get-ExchangeProblem -Session $Session -Module $Module
+        if ($problem) { throw $problem }
         if ($HashStatus.Status -eq 'Changed' -and !$RiskAccepted) { throw 'This script has been changed, and the risk was not accepted.' }
 
         # The page checks this too, to show the message next to the option. This is the check that counts.
@@ -244,7 +279,14 @@ function Start-SessionRun {
         # A preview is used once. After it, and after any new run, the tech must see a new list.
         $Session.Preview = $null
         $Session.LastActivity = Get-Date
-        Send-SessionCommand -Session $Session -Command @{ action = 'run'; script = $Module.Script; runPath = $run.Path; parameters = $parameters; requiredModules = $Module.RequiredModules; mode = $mode; approved = $approved }
+        $exchange = $null
+        if (Test-ExchangeModule $Module) {
+            if (!$Session.ExchangeFolder) { $Session.ExchangeFolder = Join-Path ([IO.Path]::GetTempPath()) "FlightDeck-$([guid]::NewGuid().ToString('n'))" }
+            # Needed is what this run must have. A report needs only the commands that read, also in a module that makes changes.
+            $needed = @($Module.ExchangeReadCommands) + @($Session.Access -eq 'Change' ? $Module.ExchangeUpdateCommands : @()) | Where-Object { $_ }
+            $exchange = @{ module = (Get-FlightDeckConfig).ExchangeModule; commands = @(Get-ExchangeCommand -Session $Session -Module $Module); needed = @($needed); folder = $Session.ExchangeFolder }
+        }
+        Send-SessionCommand -Session $Session -Command @{ action = 'run'; exchange = $exchange; script = $Module.Script; runPath = $run.Path; parameters = $parameters; requiredModules = $Module.RequiredModules; mode = $mode; approved = $approved }
         $run
     }
     finally { [Threading.Monitor]::Exit($Session.SyncRoot) }

@@ -21,6 +21,12 @@
 
    If it asks whether to trust PSGallery, check the module name, then answer `Y`.
 
+   Some modules read from Exchange Online. They need one more PowerShell module. You can also install it later, because Flight Deck starts without it:
+
+   ```powershell
+   Install-PSResource -Name ExchangeOnlineManagement -Version 3.10.1
+   ```
+
 2. Go to the Flight Deck folder and start it:
 
    ```powershell
@@ -39,6 +45,19 @@ Your browser opens by itself. Press Ctrl+C in PowerShell to stop. That also sign
 4. The script starts by itself. When it finishes, click Open report.
 
 You can also sign in first, with the buttons at the top of any page. Every module then uses that sign-in until you close the session. It closes by itself after 60 minutes idle.
+
+## Modules that use Exchange Online
+
+The page of the module shows its Exchange Online commands. These modules need a second sign-in, because Exchange Online does not use the sign-in of Microsoft Graph.
+
+- **A second Microsoft window opens at the first run in a session.** Use the same account. Microsoft can ask for your password or approval again. The window can open behind your browser, and the sign-in can take half a minute. After that, every module in the session uses it.
+- **Flight Deck checks the tenant and the account again.** If they are not the same as in the first window, it closes the session and runs nothing.
+- **It loads only the commands that your modules list,** not everything that Exchange Online has.
+- **Use a Global Reader account for reports.** Exchange Online has no read-only sign-in, so the role of the account sets the limit. Flight Deck shows a warning if the account has roles that can make changes.
+- **A partner or guest account does not work yet** with these modules. Flight Deck says so and starts nothing. Other modules still work with Delegated Access.
+- **No admin approval is needed** for Exchange Online. The account needs the role that the README of the module names.
+
+While you are signed in, Microsoft's module keeps the commands in a temporary folder on this PC. They hold no sign-in and no tenant data. Flight Deck deletes the folder when the session closes.
 
 ## Make changes
 
@@ -67,6 +86,7 @@ Flight Deck checks for updates when it starts, and when you click Check again. I
 
 - **Every file is checked against `FILEHASHES.txt` before anything is replaced.** If a file does not match, or something else fails, your installed version stays.
 - **If you edited a module, Flight Deck asks first.** It keeps your version in `.updates/edited`, and Open saved copy opens that folder. Delete it when you do not need it any more.
+- **If a new version reads more from Exchange Online,** the page names the commands.
 - **If a new version needs more permissions,** the page names them. Sign in again after the update. An admin may have to approve them. See [Need admin approval](#fix-need-admin-approval).
 - **Only the module's own folder changes.** Your runs in `outputs`, your own modules and `core` stay as they are.
 - **If you cloned Flight Deck with Git,** the updated module is staged in Git, so that your next `git pull` works. Flight Deck never commits, pulls or pushes.
@@ -102,7 +122,7 @@ Flight Deck does not replace its own core. The Updates page says when a newer ve
 
 Microsoft shows this the first time a Global Reader signs in to a tenant, because that role cannot approve permissions. The app is called Microsoft Graph Command Line Tools. A Global Administrator approves it once for each tenant, and again if a new module needs more permissions.
 
-Flight Deck needs `User.Read`, `RoleManagement.Read.Directory` and the `ReadPermissions` in each module's `config.psd1`. The lists below cover the three published modules. If you add a module that needs more, add its permissions to `$scopes` and repeat the approval.
+Flight Deck needs `User.Read`, `RoleManagement.Read.Directory` and the `ReadPermissions` in each module's `config.psd1`. The lists below cover the published reports. Modules that use only Exchange Online need none of these. If you add a module that needs more, add its permissions to `$scopes` and repeat the approval.
 
 If an admin account can sign in but the Global Reader cannot, the admin's approval probably covers only that admin.
 
@@ -217,4 +237,7 @@ Do not set `Bypass` for `CurrentUser` or `LocalMachine`. That turns the protecti
 | Flight Deck says that this copy has a mix of old and new files | A sync or a copy did not finish. If OneDrive syncs the folder, wait until it finishes. If not, get a clean copy. Then start Flight Deck again. Do not commit from this copy |
 | A red bar on Home says that Flight Deck's core files have been changed | Get a clean copy, unless you know who changed the files and why |
 | A red bar on Home says that the module builder's files have been changed | Get a clean copy before you create a module, unless you know who changed the files and why. Your reports are not affected |
+| A run says that the sign-in to Exchange Online did not work | Run the module again. Look for the Microsoft window behind your browser. If it fails each time, check that the account can sign in to Exchange Online PowerShell |
+| A run says that the account cannot use a command in Exchange Online | Sign in with an account that has the role in the README of the module |
+| The session was closed, because Exchange Online opened a different tenant or account | Sign in again. In the second window, choose the same account as in the first one |
 | A yellow bar says the account can make changes | Close the session and sign in with a Global Reader account |

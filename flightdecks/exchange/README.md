@@ -4,4 +4,6 @@ Mailboxes, mail flow, calendars and email security in Exchange Online. Read each
 
 ## Modules
 
-None yet.
+| Module | What it does |
+|---|---|
+| Get-EmailTrace | Traces whether an email was delivered, filtered or failed |

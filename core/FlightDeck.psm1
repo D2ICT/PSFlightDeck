@@ -88,25 +88,27 @@ function Get-FlightDeckModule {
                 $problem = 'config.psd1 is missing or cannot be read.'
             }
             [pscustomobject]@{
-                Name              = $folder.Name
-                Deck              = $deckFolder.Name
-                Path              = $folder.FullName
-                Title             = $ModuleConfig.Title ? $ModuleConfig.Title : $folder.Name
-                Description       = $ModuleConfig.Description ? $ModuleConfig.Description : 'No description yet'
-                Details           = "$($ModuleConfig.Details ?? $ModuleConfig.Description)"
-                Version           = "$($ModuleConfig.Version)"
-                Mode              = "$($ModuleConfig.Mode)"
-                Category          = "$($ModuleConfig.Category)"
-                Author            = "$($ModuleConfig.Author)"
-                Draft             = $ModuleConfig.Draft -eq $true
-                ToDo              = @($ModuleConfig.ToDo | Where-Object { $_ })
-                Script            = $ModuleConfig.Script ? (Join-Path $folder.FullName $ModuleConfig.Script) : ''
-                ReadPermissions   = @($ModuleConfig.ReadPermissions)
-                UpdatePermissions = @($ModuleConfig.UpdatePermissions | Where-Object { $_ })
-                RequiredModules   = @($ModuleConfig.RequiredModules | Where-Object { $_ })
-                Parameters        = @($ModuleConfig.Parameters | Where-Object { $_ })
-                MinimumCore       = "$($ModuleConfig.MinimumCoreVersion)"
-                Problem           = $problem
+                Name                   = $folder.Name
+                Deck                   = $deckFolder.Name
+                Path                   = $folder.FullName
+                Title                  = $ModuleConfig.Title ? $ModuleConfig.Title : $folder.Name
+                Description            = $ModuleConfig.Description ? $ModuleConfig.Description : 'No description yet'
+                Details                = "$($ModuleConfig.Details ?? $ModuleConfig.Description)"
+                Version                = "$($ModuleConfig.Version)"
+                Mode                   = "$($ModuleConfig.Mode)"
+                Category               = "$($ModuleConfig.Category)"
+                Author                 = "$($ModuleConfig.Author)"
+                Draft                  = $ModuleConfig.Draft -eq $true
+                ToDo                   = @($ModuleConfig.ToDo | Where-Object { $_ })
+                Script                 = $ModuleConfig.Script ? (Join-Path $folder.FullName $ModuleConfig.Script) : ''
+                ReadPermissions        = @($ModuleConfig.ReadPermissions)
+                UpdatePermissions      = @($ModuleConfig.UpdatePermissions | Where-Object { $_ })
+                ExchangeReadCommands   = @($ModuleConfig.ExchangeReadCommands | Where-Object { $_ })
+                ExchangeUpdateCommands = @($ModuleConfig.ExchangeUpdateCommands | Where-Object { $_ })
+                RequiredModules        = @($ModuleConfig.RequiredModules | Where-Object { $_ })
+                Parameters             = @($ModuleConfig.Parameters | Where-Object { $_ })
+                MinimumCore            = "$($ModuleConfig.MinimumCoreVersion)"
+                Problem                = $problem
             }
         }
     }
@@ -205,11 +207,20 @@ function Test-ModuleConfig {
     foreach ($permission in $Config.ReadPermissions) {
         if ($permission -notmatch '\.Read(Basic)?(\.|$)') { return "ReadPermissions contains $permission, which is not a read permission. Use a permission such as User.Read.All." }
     }
+    foreach ($command in $Config.ExchangeReadCommands) {
+        if ($command -cnotmatch '^Get-[A-Z][A-Za-z0-9]*\z') { return "ExchangeReadCommands contains $command, which is not the full name of a Get- command. Use a name such as Get-Mailbox." }
+    }
+    foreach ($command in $Config.ExchangeUpdateCommands) {
+        if ($command -cnotmatch '^(?!(Get|Connect|Disconnect)-)[A-Z][a-z]+-[A-Z][A-Za-z0-9]*\z') { return "ExchangeUpdateCommands contains $command, which is not the full name of a command that makes changes. Use a name such as Set-Mailbox." }
+    }
+    # An older core would ignore the commands, and the module would run without a connection to Exchange Online.
+    if (($Config.ExchangeReadCommands -or $Config.ExchangeUpdateCommands) -and ("$($Config.MinimumCoreVersion)" -as [version]) -lt [version]'0.6.0') { return 'This module uses Exchange Online, so MinimumCoreVersion must be 0.6.0 or later.' }
     # A draft can still have open work. Without the Draft label, the module must be complete.
     $open = @($Config.ToDo | Where-Object { $_ })
     if ($open -and !$Config.Draft) { return "The ToDo list in config.psd1 still has $($open.Count) open. Finish the list before you set Draft to `$false. First: $($open[0])" }
-    if ($Config.Mode -eq 'Update' -and !$Config.UpdatePermissions -and !$Config.Draft) { return 'An Update module needs UpdatePermissions.' }
+    if ($Config.Mode -eq 'Update' -and !$Config.UpdatePermissions -and !$Config.ExchangeUpdateCommands -and !$Config.Draft) { return 'An Update module needs UpdatePermissions or ExchangeUpdateCommands.' }
     if ($Config.Mode -eq 'ReadOnly' -and $Config.UpdatePermissions) { return 'A ReadOnly module cannot have UpdatePermissions.' }
+    if ($Config.Mode -eq 'ReadOnly' -and $Config.ExchangeUpdateCommands) { return 'A ReadOnly module cannot have ExchangeUpdateCommands.' }
     foreach ($parameter in $Config.Parameters) {
         if ("$($parameter.Name)" -notmatch '^[A-Za-z]\w*$' -or !$parameter.Label -or $parameter.Type -cnotin 'Switch', 'Text') { return 'Each parameter needs a Name, a Label and a Type of Switch or Text.' }
         if ($parameter.Name -in 'Tenant', 'LogPath', 'ReportPath', 'WhatIf', 'Confirm') { return "The parameter name $($parameter.Name) is used by Flight Deck." }

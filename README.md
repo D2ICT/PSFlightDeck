@@ -14,7 +14,7 @@ AI agents can now write a script in minutes, which makes this more important. Th
 Larger open source and commercial platforms exist, and they may suit you better. Flight Deck is for teams that want something small:
 
 - **Nothing to host.** It runs on your own PC, and only your PC can open the page. No server or database is needed.
-- **No third-party programs to run.** Flight Deck does not use `.exe` tools or Node.js. It is started with PowerShell, and needs only three PowerShell modules.
+- **No third-party programs to run.** Flight Deck does not use `.exe` tools or Node.js. It is started with PowerShell, and needs only three PowerShell modules. Modules that use Exchange Online need one more.
 - **Readable.** The framework and modules are PowerShell scripts. Review them yourself, or point your AI agent at the repository and ask for a review.
 - **A first step from ClickOps to DevOps.** Your team shares scripts that look and behave the same way.
 
@@ -79,6 +79,8 @@ You need Windows, PowerShell 7.6 or later, and a Global Reader account.
    Install-PSResource -Name Pode.Web -Version 1.0.0-rc1 -Prerelease
    Install-PSResource -Name Microsoft.Graph.Authentication -Version 2.41.1
    ```
+
+   Modules that use Exchange Online, such as `Get-EmailTrace`, also need `Install-PSResource -Name ExchangeOnlineManagement -Version 3.10.1`.
 
 2. Download or clone this repository. In its folder, run:
 
