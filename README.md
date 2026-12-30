@@ -1,37 +1,98 @@
 # PowerShell Flight Deck
 
-Find, review and run PowerShell scripts for Microsoft 365 from a local web page. Built for engineers in small teams and MSPs.
+**From loose scripts to a shared toolkit. 
+Take your team from M365 ClickOps to DevOps, one script at a time.**
 
-- Runs on your own PC. Only your PC can open the page.
-- Every module starts with a read-only report. A module that makes changes shows a preview next, and changes only what you approve.
-- Sign-in tokens stay in memory and are removed when you close the session.
-- New versions of modules are on the Updates page. Each file is checked before it is installed.
-- Logs and reports go to `outputs`, which is never committed to Git.
+## Why it exists
 
-## Start
+Most technicians collect small PowerShell scripts over the years. Each one has its own style, variable names and log location. On a live customer tenant, you need to know what a script does before you run it.
 
-1. Install PowerShell 7.6 or later and the three modules listed in [core/README.md](core/README.md).
-2. In this folder, run:
+AI agents can now write a script in minutes, which makes this more important. Flight Deck gives every module the same shape, whether a person or an agent wrote it: report first, logged and tested.
+
+## Why another PowerShell project?
+
+Larger open source and commercial platforms exist, and they may suit you better. Flight Deck is for teams that want something small:
+
+- **Nothing to host.** It runs on your own PC, and only your PC can open the page. There is no server or database.
+- **No third-party programs to run.** No `.exe` tools and no Node.js. It is started with PowerShell, and uses three PowerShell modules.
+- **Readable.** The framework and modules are PowerShell scripts. Review them yourself, or point your AI agent at the repository and ask for a review.
+- **A first step from ClickOps to DevOps.** Your team shares scripts that look and behave the same way.
+
+## Safe by design, open to review
+
+- **Report first.** Every module starts with a read-only report. Sign in with a Global Reader account.
+- **Changes need approval.** A module that makes changes shows a preview (`-WhatIf`) next. You sign in with an admin account, check the list, and type the tenant's domain to approve it. Only the listed changes are made, and each one is checked again.
+- **Evidence you can keep.** Every run has its own folder with a timestamped log and an HTML report.
+- **File checks.** The core, the module builder and published modules are compared with a published list of file hashes. You see a warning if a file changed. Your own modules show as Unlisted. (Code-Signing coming soon)
+- **Tests included.** Every module ships with tests that you can run yourself.
+- **Secrets stay out of scripts.** You sign in through Microsoft's window. Sign-in tokens stay in memory and are removed when you close the session.
+
+A script is still code. Read any module that you did not get from the published list before you run it, especially with an admin account.
+
+### Security guidance
+
+The design takes account of common safe-scripting practice: no `Invoke-Expression` or encoded commands, least privilege, and input checks such as naming rules and text length limits. It aims to validate all input, and that work continues.
+
+For guidance on securing PowerShell itself, see the Australian Cyber Security Centre's [Securing PowerShell in the enterprise](https://www.cyber.gov.au/publication/securing-powershell-in-the-enterprise). Flight Deck's scripts are **not digitally signed**, so it does not meet a policy that allows only signed scripts. Signing will be added in the future as the product matures.
+
+## Easy to update
+
+Flight Deck checks GitHub for new modules and newer versions when it starts.
+
+1. Open **Updates**. The menu shows how many modules have an update.
+2. Click **What's new** to read what changed.
+3. Click **Update**, **Update all** or, for a new module, **Install**.
+
+- Every file is checked against the published hashes before anything is replaced. If a check fails, your installed version stays.
+- If you edited a module, Flight Deck asks first and keeps a copy of your version.
+- Nothing is installed by itself.
+- If you use Git, `git pull` works too.
+
+The core is updated separately. See [Get a newer core](core/README.md#get-a-newer-core).
+
+## Add your own
+
+Copy a module folder into a deck, and Flight Deck picks it up. Reports show the tenant's own logo if it has one.
+
+## Quick start
+
+You need Windows, PowerShell 7.6 or later, and a Global Reader account.
+
+1. Install the modules:
+
+   ```powershell
+   Install-PSResource -Name Pode -Version 2.14.2
+   Install-PSResource -Name Pode.Web -Version 1.0.0-rc1 -Prerelease
+   Install-PSResource -Name Microsoft.Graph.Authentication -Version 2.41.1
+   ```
+
+2. Download or clone this repository. In its folder, run:
 
    ```powershell
    ./launch-FlightDeck.ps1
    ```
 
-Use a Global Reader account to sign in. An admin account is needed only to make changes. Press Ctrl+C in PowerShell to stop.
+3. Open a module, click **Run report** and sign in.
 
-**If Microsoft shows "Need admin approval",** a Global Administrator must approve the read permissions once for that tenant, because a Global Reader cannot. Follow [these steps](core/README.md#fix-need-admin-approval).
+Press Ctrl+C in PowerShell to stop.
 
-## Tested versions
+## Before you use it in production
 
-Core version 0.4.x uses these PowerShell modules:
+Follow best practice:
 
-| Module | Version |
-|---|---|
-| Pode | 2.14.2 |
-| Pode.Web | 1.0.0-rc1 (prerelease) |
-| Microsoft.Graph.Authentication | 2.41.1 |
+- Try it in a development or test tenant first.
+- Read the module's README for its permissions and limits.
+- Attach the log and report to the ticket. They contain customer data.
 
-The install commands are in [core/README.md](core/README.md).
+## Contribute
+
+Modules from contributors are welcome.
+
+1. Plan it and create it with the [module builder](moduleBuilder/README.md).
+2. Let your AI agent build it from the module's `SKILL.md`.
+3. Run `./Invoke-Tests.ps1` in the module's folder (needs Pester 5.5 or later).
+4. Run it in a development tenant.
+5. [Open a feature request](https://github.com/D2ICT/PSFlightDeck/issues/new). Remove all customer data. A maintainer reads every line before it is published.
 
 ## Folders
 
@@ -39,7 +100,9 @@ The install commands are in [core/README.md](core/README.md).
 |---|---|
 | `core` | The framework and its web pages |
 | `flightdecks` | The decks and their modules |
-| `outputs` | Logs and reports from your runs. Contains customer data |
 | `moduleBuilder` | The tool that creates new modules |
+| `outputs` | Logs and reports from your runs. Contains customer data and is never committed to Git |
 
-To add a module, use the [module builder](moduleBuilder/README.md). Each new module gets its own `SKILL.md`, a guide with the rules for people and AI agents.
+## License
+
+[MIT](LICENSE)
