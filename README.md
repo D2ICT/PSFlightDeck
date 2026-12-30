@@ -5,16 +5,16 @@ Take your team from M365 ClickOps to DevOps, one script at a time.**
 
 ## Why it exists
 
-Most technicians collect small PowerShell scripts over the years. Each one has its own style, variable names and log location. On a live customer tenant, you need to know what a script does before you run it.
+Most technicians collect small PowerShell scripts over the years. Each script has its own style, variable names and log location. On a live customer tenant, you need to know what a script does before you run it.
 
-AI agents can now write a script in minutes, which makes this more important. Flight Deck gives every module the same shape, whether a person or an agent wrote it: report first, logged and tested.
+AI agents can now write a script in minutes, which makes this more important. The Flight Deck framework gives every module the same shape, whether a person or an AI agent wrote it. Each one reports first, keeps a log and has tests.
 
 ## Why another PowerShell project?
 
 Larger open source and commercial platforms exist, and they may suit you better. Flight Deck is for teams that want something small:
 
-- **Nothing to host.** It runs on your own PC, and only your PC can open the page. There is no server or database.
-- **No third-party programs to run.** No `.exe` tools and no Node.js. It is started with PowerShell, and uses three PowerShell modules.
+- **Nothing to host.** It runs on your own PC, and only your PC can open the page. No server or database is needed.
+- **No third-party programs to run.** Flight Deck does not use `.exe` tools or Node.js. It is started with PowerShell, and needs only three PowerShell modules.
 - **Readable.** The framework and modules are PowerShell scripts. Review them yourself, or point your AI agent at the repository and ask for a review.
 - **A first step from ClickOps to DevOps.** Your team shares scripts that look and behave the same way.
 
@@ -43,9 +43,9 @@ Flight Deck checks GitHub for new modules and newer versions when it starts.
 2. Click **What's new** to read what changed.
 3. Click **Update**, **Update all** or, for a new module, **Install**.
 
-- Every file is checked against the published hashes before anything is replaced. If a check fails, your installed version stays.
+- All files are checked against the published hashes before any are replaced. If a check fails, your installed version stays.
 - If you edited a module, Flight Deck asks first and keeps a copy of your version.
-- Nothing is installed by itself.
+- No updates are installed until you choose them.
 - If you use Git, `git pull` works too.
 
 The core is updated separately. See [Get a newer core](core/README.md#get-a-newer-core).
