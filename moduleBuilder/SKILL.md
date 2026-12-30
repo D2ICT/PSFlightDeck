@@ -119,6 +119,7 @@ Then list your assumptions: everything that "The job" does not say, and what you
 - **Missing data:** which fields can be empty, and what does an empty field prove? Show an item as `Not checked` when the data cannot answer the question. Never show it as Compliant.
 - **Warnings:** what needs a warning? Show it as Not compliant in `Result`, and as a sentence in `Summary` and `Action`. If the user needs a list of only those items, add a second table.
 - **Who is included:** guests, disabled accounts, shared mailboxes?
+- **Each text option:** what can the tech type? Suggest a list of texts, or a pattern with a message in plain words. See "To add an option" in step 6. Allow only what the job needs. Say if the tech can leave it empty.
 
 Keep the plan. You send it at the end of step 3.
 
@@ -401,6 +402,38 @@ If an item changed after the preview, or was not in it, `Add-FlightDeckChange` r
 
 In `param(...)` in `{{Name}}.ps1`, add `[switch]$IncludeGuests` or `[string]$Location`. Put a comma after the line before it. Every option in the config must be used in the script.
 
+**Every text option needs a rule for what the tech can type.** Flight Deck checks it before your script starts. If the text is not allowed, the tech sees the message and nothing runs. Use one of these:
+
+```powershell
+        @{ Name = 'State'; Label = 'State of the account'; Type = 'Text'; Default = 'All'; Choices = @('All', 'Enabled', 'Disabled') }
+        @{ Name = 'Location'; Label = 'Country code'; Type = 'Text'; Default = ''; Pattern = '[A-Z]{2}'; Hint = 'Type a country code of two capital letters, such as NZ.' }
+```
+
+- Use `Choices` when you can list every text. The tech must type one of them, in the same letter case.
+- If not, use `Pattern`, a regular expression that the whole text must match. You do not need `^` and `$`. `Hint` is the message that the tech sees. Write what to type, with an example.
+- Set `MinimumCoreVersion = '0.5.0'` in `config.psd1`. An older Flight Deck does not have this check.
+- An empty text is checked too. To let the tech leave it empty, use a pattern such as `([A-Z]{2})?`, or add `''` to `Choices`. Then the script must work without it.
+- `Default` must follow the rule, or be empty. With an empty `Default` that the rule refuses, the tech must fill it in.
+- Never use a pattern that allows everything, such as `.*`. A test refuses it.
+
+| The tech types | Pattern |
+|---|---|
+| A sign-in name | `[\w''.!#^~+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+` |
+| A number of days | `[0-9]{1,3}` |
+| An ID from Entra | `[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}` |
+| A display name | `[\p{L}\p{M}\p{N} .,''&()_-]{1,120}` |
+
+The two single quotes in a pattern are one `'` in `config.psd1`.
+
+**The rule does not make the text safe in a request.** A name such as `O'Brien` is correct and still breaks a filter. Encode the text each time you put it in an address:
+
+```powershell
+$value = [uri]::EscapeDataString($UserName.Replace("'", "''"))
+$uri = "v1.0/users?`$filter=userPrincipalName eq '$value'&`$select=id,displayName"
+```
+
+Never put the text in a command, a script block or a path.
+
 **Errors**
 
 - If the script cannot continue: `throw 'What happened. What to do.'` The tech sees both sentences in a red box. Example: `throw 'No users were found. Check that the account can read users, then run the report again.'`
@@ -504,6 +537,17 @@ Mock every command that changes something. A test must never reach a real tenant
   ```
 
 - Test each option once: `& $script -Tenant 'contoso.com' @paths -IncludeGuests -WhatIf`.
+- Test the rule of each text option with a text that is allowed and one that is not. Change the name and the texts:
+
+  ```powershell
+      It 'accepts only a country code' {
+          $option = (Import-PowerShellDataFile (Join-Path $modulePath 'config.psd1')).Parameters | Where-Object Name -EQ 'Location'
+          Test-OptionValue -Option $option -Value 'NZ' | Should -BeNullOrEmpty
+          foreach ($text in 'New Zealand', "NZ' or 1 eq 1") { Test-OptionValue -Option $option -Value $text | Should -Be $option.Hint }
+      }
+  ```
+
+- If a text option goes into a request, also test a text with a `'`, such as `O'Brien`, if the rule allows it.
 - Use invented names only. For an email address, use `contoso.com`.
 - Do not delete or weaken a test to make it pass. Fix the module.
 
@@ -516,7 +560,7 @@ Mock every command that changes something. A test must never reach a real tenant
 - What the module reports now, in a few short sentences.
 - Every permission from `config.psd1`. Remove the ones that are not used.
 - The role that the account needs, such as Global Reader.
-- Each option, and what it does.
+- Each option, what it does, and what the tech can type.
 - What Compliant, Not compliant and Not checked mean in this module.
 - The license that the data needs, if any.
 
@@ -567,6 +611,8 @@ Check each line. Do not say that the module is finished until all are true.
 - [ ] No sample data and no `# EDIT` comment is left.
 - [ ] No item is Compliant because its data is missing or was refused.
 - [ ] There are tests for a compliant item, a not compliant item, an item that cannot be checked if there can be one, each total, no items, and each option.
+- [ ] Each text option has `Choices`, or a `Pattern` and a `Hint`, that the user agreed with. A test covers a text that is refused.
+- [ ] Each text from the tech is encoded before it goes into a request.
 <!-- update -->
 - [ ] A test covers preview, approval, change and confirm, and nothing changes under `-WhatIf` or without approval.
 <!-- /update -->
@@ -582,6 +628,8 @@ Check each line. Do not say that the module is finished until all are true.
 | `is not a read permission` | Move it out of `ReadPermissions`. Find the read permission in step 3 |
 | `was not started by Flight Deck` | You ran the module script directly. Run `Invoke-Tests.ps1` |
 | `Forbidden`, `403` or `Insufficient privileges` in a real run | The permission or the role is missing. Check step 3, and check that the account has a role such as Global Reader. A draft's permissions are not requested, so `Draft` must be `$false`. Then sign in again. If it is only one field, it can be a license. See step 4 |
+| `needs both a Pattern and a Hint`, or `MinimumCoreVersion must be 0.5.0` | Follow "To add an option" in step 6 |
+| Flight Deck refuses a text that must be allowed | Correct the `Pattern` or `Choices`, and add that text to the test. Do not remove the rule |
 | A column is empty in a real run | Add the field to `$select` |
 | `$Id?` or `$select` disappears from a request | PowerShell read it as a variable. Write `$($Id)?` and `` `$select `` |
 | `contains no email address or domain` fails | Use `contoso.com` or remove the address. Links to Microsoft are allowed |
@@ -604,6 +652,7 @@ Check each line. Do not say that the module is finished until all are true.
 - Never change anything outside `ShouldProcess`, and never undo a change automatically.
 - Never change an item whose result is not `Approved`, and never call `Approve-FlightDeckChange` or `Clear-FlightDeckChange` in the module.
 <!-- /update -->
+- Never remove or widen the rule of a text option to make a run or a test pass. Ask the user.
 - Never use `Invoke-Expression`, download code, or call another module in `flightdecks/`.
 - Never use `Out-File` or `Set-Content` for the log or the report. They write nothing under `-WhatIf`.
 
@@ -660,8 +709,8 @@ An empty list hides its heading. The values `Compliant` and `Not compliant` get 
 | `ReadPermissions` | Only permissions with `Read` or `ReadBasic` as a part of the name |
 | `UpdatePermissions` | Empty for a report-only module |
 | `RequiredModules` | Name and version of each PowerShell module |
-| `MinimumCoreVersion` | Optional. The lowest core version that the module works with, such as `0.2.0`. Add it only if the user tells you that the module needs a newer core. A module that makes changes always has `0.4.0` or later |
-| `Parameters` | The options, with `Name`, `Label`, `Type` and `Default` |
+| `MinimumCoreVersion` | Optional. The lowest core version that the module works with, such as `0.2.0`. Add it only if the user tells you that the module needs a newer core. A module that makes changes always has `0.4.0` or later, and a module with a text option `0.5.0` or later |
+| `Parameters` | The options, with `Name`, `Label`, `Type` and `Default`. A `Text` option also has `Choices`, or `Pattern` and `Hint` |
 
 ## Logs and reports
 

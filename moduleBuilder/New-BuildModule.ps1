@@ -91,8 +91,15 @@ $answer.Parameters = @(
         $label = Read-Answer '  Label shown to the tech' -Check { param($text) Test-AnswerText $text -MaximumLength 60 }
         $type = Read-Choice '  Type' @(@{ Label = 'Tick box'; Value = 'Switch' }, @{ Label = 'Text'; Value = 'Text' })
         if ($type -eq 'Switch') { $default = (Read-Answer '  Ticked at the start? y or n' -Default 'n' -Check { param($text) if ($text -notin 'y', 'n') { 'Type y or n.' } }) -eq 'y' }
-        else { $default = Read-Answer '  Text at the start (Enter for none)' -Check { param($text) if ($text) { Test-AnswerText $text } } }
-        @{ Name = $option; Label = $label; Type = $type; Default = $default }
+        $rule = @{}
+        if ($type -eq 'Text') {
+            $kind = Read-Choice '  What can the tech type? Flight Deck refuses everything else before the script starts.' @(Get-TextRuleChoice)
+            $texts = $kind -eq 'List' ? (Read-Answer '  The texts, with a comma between them' -Check { param($text) Test-ChoiceList $text }) : ''
+            $canBeEmpty = $kind -ne 'Later' -and (Read-Answer '  Can the tech leave it empty? y or n' -Default 'n' -Check { param($text) if ($text -notin 'y', 'n') { 'Type y or n.' } }) -eq 'y'
+            $rule = ConvertTo-TextRule -Kind $kind -List $texts -CanBeEmpty:$canBeEmpty
+            $default = Read-Answer '  Text at the start (Enter for none)' -Check { param($text) if ($text) { (Test-AnswerText $text) ?? (Test-OptionValue -Option (@{ Type = 'Text' } + $rule) -Value $text) } }
+        }
+        @{ Name = $option; Label = $label; Type = $type; Default = $default } + $rule
     }
 )
 

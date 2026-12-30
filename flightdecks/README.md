@@ -104,7 +104,18 @@ Each entry in `Parameters` is one option for the tech:
 | `Name` | The same name as in `param(...)` in the script. You cannot use `Tenant`, `LogPath`, `ReportPath`, `WhatIf` or `Confirm` |
 | `Label` | The text next to the option |
 | `Type` | `Switch` for a tick box, or `Text` for a text box |
-| `Default` | The value at the start |
+| `Default` | The value at the start. An empty text is always allowed here |
+| `Pattern` and `Hint` | For `Text`. `Pattern` is a regular expression, and the whole text must match it. `Hint` is the sentence that the tech sees if it does not, such as `Type a sign-in name, such as alex@contoso.com.` |
+| `Choices` | For `Text`, in place of `Pattern`. The list of texts that the tech can type, in the same letter case |
+
+Give every `Text` option a `Pattern` or `Choices`, and set `MinimumCoreVersion` to `0.5.0` or later. Flight Deck checks the text before a run starts. If it is not allowed, the message shows below the box and nothing runs. An option without them still works, but only its length and line breaks are checked.
+
+An empty text is checked too. To let the tech leave an option empty, use a pattern such as `([0-9]{1,3})?`, or add `''` to `Choices`.
+
+```powershell
+        @{ Name = 'Location'; Label = 'Country code'; Type = 'Text'; Default = ''; Pattern = '[A-Z]{2}'; Hint = 'Type a country code of two capital letters, such as NZ.' }
+        @{ Name = 'State'; Label = 'State of the account'; Type = 'Text'; Default = 'All'; Choices = @('All', 'Enabled', 'Disabled') }
+```
 
 ### After you change it
 

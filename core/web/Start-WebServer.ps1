@@ -211,7 +211,7 @@ Start-PodeServer -Threads 4 -ScriptBlock {
                         New-PodeWebRaw -Value '<span></span>'
                     ) -ScriptBlock {
                         param($Name)
-                        Invoke-NewRun -Name $Name -Options (ConvertTo-ModuleOption -Module (Get-FlightDeckModule -Name $Name) -Data $WebEvent.Data)
+                        Invoke-FormRun -Name $Name -Data $WebEvent.Data
                     }
                     New-PodeWebButton -Name 'View script' -Id "view-$($module.Name)" -Colour Light -ArgumentList $module.Name -ScriptBlock { param($Name) Show-PodeWebModal -Id "script-$Name" }
                     New-PodeWebRaw -Value "<p class='fd-soft'>$($module.Mode -eq 'Update' ? 'Starts with step 1. It lists what is there now and changes nothing.' : 'Reads data only. It cannot change the tenant.')</p>"

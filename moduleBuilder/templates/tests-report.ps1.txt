@@ -37,6 +37,14 @@ Describe '{{Name}}: rules' {
         foreach ($permission in @($config.ReadPermissions) + @($config.UpdatePermissions) | Where-Object { $_ }) { $readme | Should -Match ([regex]::Escape($permission)) -Because 'README.md must list every permission' }
         Get-Content (Join-Path $modulePath 'CHANGELOG.md') -Raw | Should -Match "(?m)^## $([regex]::Escape($config.Version))\s*$" -Because 'CHANGELOG.md must have an entry for the version in config.psd1'
     }
+    It 'checks what the tech can type in each text option' {
+        $config = Import-PowerShellDataFile (Join-Path $modulePath 'config.psd1')
+        if ($config.Draft) { return }
+        foreach ($option in $config.Parameters | Where-Object Type -EQ 'Text') {
+            [bool]($option.Choices -or $option.Pattern) | Should -BeTrue -Because "the option $($option.Name) needs Choices, or a Pattern and a Hint"
+            Test-OptionValue -Option $option -Value "x'; `$(y) | <z>" | Should -Not -BeNullOrEmpty -Because "the Pattern of $($option.Name) must not allow every text"
+        }
+    }
     It 'refuses to start outside Flight Deck' { { & $script -WhatIf } | Should -Throw '*not started by Flight Deck*' }
     It 'contains no command that changes the tenant' {
         $code = (@(Get-Item $script) + @(Get-ChildItem (Join-Path $modulePath 'functions') -Filter *.ps1) | Get-Content -Raw) -join "`n"

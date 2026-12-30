@@ -89,7 +89,8 @@ Copy this sheet to a text file and fill it in. The questions are in the same ord
  8. Author:
  9. Graph permissions:        ReadOnly / ReadWrite / add later
 10. PowerShell modules:       Microsoft.Graph.Authentication / add later
-11. Options on the module page. For each one: name, label, tick box or text, value at the start
+11. Options on the module page. For each one: name, label, tick box or text, value at the start.
+    For text, also: what can the tech type, and can it be empty?
 ```
 
 | Question                          | How to answer                                                                                                                                                                                                                    |
@@ -100,7 +101,20 @@ Copy this sheet to a text file and fill it in. The questions are in the same ord
 | 7. Category                       | `M365` includes Entra and Exchange. `AD` is on-premises Active Directory. `Tool` does not need a Microsoft service                                                                                                               |
 | 8. Author                         | A name or a company, not an email address. It is public if you publish the module                                                                                                                                                |
 | 9 and 10. Permissions and modules | Not sure? Choose 1 for both. See [Permissions and PowerShell modules](#permissions-and-powershell-modules)                                                                                                                       |
-| 11. Options                       | What the tech can choose before a run, such as `IncludeGuests`. Leave it empty if there are none                                                                                                                                 |
+| 11. Options                       | What the tech can choose before a run, such as `IncludeGuests`. Leave it empty if there are none. For a text, see [Say what the tech can type](#say-what-the-tech-can-type) |
+
+### Say what the tech can type
+
+A text option can go into a request to Microsoft, so Flight Deck checks it before the script starts. If the text is not allowed, the tech sees what to type and nothing runs. The builder asks what each text option accepts:
+
+| Choice | Example |
+|---|---|
+| Not sure | The agent suggests a rule in its plan, and you approve it. The module stays a draft until the rule is there |
+| One of a list of texts | `All, Enabled, Disabled` |
+| A sign-in name or email address | `alex@contoso.com` |
+| A whole number | `90` |
+
+Allow only what the module needs. A tick box is safer than a text when there are only two answers. For another rule, such as a country code, choose Not sure and write the rule in Details.
 
 ### Let your AI agent help with the answers
 

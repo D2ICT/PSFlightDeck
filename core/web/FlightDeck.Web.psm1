@@ -203,6 +203,9 @@ function Invoke-CheckedRun {
     $session = Get-SharedItem 'session'
     $module = Get-FlightDeckModule -Name $Name
     if (!$module -or $module.Problem) { return Show-PodeWebToast -Title 'Cannot run' -Message 'This module is missing or its config has a problem.' }
+    # Before the sign-in, so that the tech does not sign in for a run that cannot start.
+    $wrong = Get-WrongOption -Module $module -Options $Options
+    if ($wrong) { return Show-PodeWebToast -Title 'Cannot run' -Message "$($wrong.Label): $($wrong.Problem) Set it on the page of the module." }
     if ($session.Status -eq 'SigningIn') { return Show-PodeWebToast -Title 'Signing in' -Message 'Finish signing in first.' }
     $session.Pending = @{ Name = $Name; Options = $Options; Tenant = $LastTenant }
     if ($session.Status -ne 'Connected') { return Show-PodeWebModal -Id 'sign-in' }
@@ -232,6 +235,25 @@ function ConvertTo-ModuleOption {
         $options[$parameter.Name] = $parameter.Type -eq 'Switch' ? ($value -eq 'true') : $value.Trim()
     }
     $options
+}
+
+function Get-WrongOption {
+    # The first option with a text that the module does not allow, or nothing. An option that was not given has its default.
+    param([Parameter(Mandatory)]$Module, [hashtable]$Options = @{})
+    foreach ($parameter in $Module.Parameters) {
+        $problem = Test-OptionValue -Option $parameter -Value "$($Options[$parameter.Name] ?? $parameter.Default)"
+        if ($problem) { return [pscustomobject]@{ Name = $parameter.Name; Label = $parameter.Label; Problem = $problem } }
+    }
+}
+
+function Invoke-FormRun {
+    # Run report on the module's page. A text that is not allowed shows a message below its box, and nothing starts.
+    param([Parameter(Mandatory)][string]$Name, [AllowNull()]$Data)
+    $module = Get-FlightDeckModule -Name $Name
+    $options = ConvertTo-ModuleOption -Module $module -Data $Data
+    $wrong = $module.Problem ? $null : (Get-WrongOption -Module $module -Options $options)
+    if ($wrong) { return Show-PodeWebValidation -Name $wrong.Name -Message $wrong.Problem }
+    Invoke-NewRun -Name $Name -Options $options
 }
 
 function Get-RunUrl {

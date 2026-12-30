@@ -214,10 +214,18 @@ function Start-SessionRun {
         }
         if ($HashStatus.Status -eq 'Changed' -and !$RiskAccepted) { throw 'This script has been changed, and the risk was not accepted.' }
 
+        # The page checks this too, to show the message next to the option. This is the check that counts.
+        $values = @{}
+        foreach ($parameter in $Module.Parameters) {
+            $values[$parameter.Name] = $Options[$parameter.Name] ?? $parameter.Default
+            $problem = Test-OptionValue -Option $parameter -Value "$($values[$parameter.Name])"
+            if ($problem) { throw "$($parameter.Label): $problem" }
+        }
+
         $run = New-FlightDeckRun -Module $Module -Tenant $Session.Tenant -HashVerified ($HashStatus.Status -eq 'Verified') -Mode $mode
         $LogPath = Join-Path $run.Path 'log.txt'
         $parameters = @{ Tenant = $Session.Tenant; LogPath = $LogPath; ReportPath = (Join-Path $run.Path 'report.html') }
-        foreach ($parameter in $Module.Parameters) { $parameters[$parameter.Name] = $Options[$parameter.Name] ?? $parameter.Default }
+        foreach ($name in $values.Keys) { $parameters[$name] = $values[$name] }
 
         $check = @{ Verified = 'Verified'; Changed = 'Changed, risk accepted'; Unlisted = 'Not listed'; Unavailable = 'Not checked. No published list was available' }[$HashStatus.Status]
         $first = @("$($Module.Name) $($Module.Version)", "Checked files: $check")

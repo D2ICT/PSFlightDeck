@@ -138,6 +138,45 @@ function Find-TenantDetail {
     [regex]::Matches($Text, $pattern).Value | Where-Object { $_ -and $_ -notmatch $allowed } | Select-Object -Unique
 }
 
+function Test-OptionValue {
+    # Returns what is wrong with the text of an option, or nothing. It is the only check of what a tech types, so every run uses it.
+    # Without a Pattern or Choices, only the length and the line breaks are checked. A line break could add a false line to the log.
+    param([Parameter(Mandatory)]$Option, [AllowNull()][AllowEmptyString()][string]$Value)
+    if ($Option.Type -eq 'Switch') { return }
+    if ($Value.Length -gt 1000 -or $Value -match '[\p{Cc}\u2028\u2029]') { return 'Type one line of up to 1000 characters.' }
+    if ($Option.Choices) {
+        $choices = [string[]]@($Option.Choices)
+        if ($Value -cin $choices) { return }
+        return "Type one of these: $(($choices | Where-Object { $_ }) -join ', ').$('' -cin $choices ? ' Or leave it empty.' : '')"
+    }
+    if (!$Option.Pattern) { return }
+    # The whole text must match. The time limit stops a pattern that would never finish.
+    try { if ([regex]::new("\A(?:$($Option.Pattern))\z", 'None', [timespan]::FromSeconds(1)).IsMatch($Value)) { return } }
+    catch [Text.RegularExpressions.RegexMatchTimeoutException] { return 'This text took too long to check. Type a shorter one.' }
+    $Option.Hint
+}
+
+function Test-OptionRule {
+    # Returns the first problem with the Pattern, Hint, Choices or Default of an option in config.psd1, or nothing.
+    param([Parameter(Mandatory)][hashtable]$Option, [string]$MinimumCoreVersion)
+    $name = $Option.Name
+    $rules = @('Pattern', 'Choices', 'Hint' | Where-Object { $Option.ContainsKey($_) })
+    if ($Option.Type -eq 'Switch') { if ($rules) { return "The parameter $name is a Switch, so it cannot have $($rules[0])." }; return }
+    if ($rules) {
+        if ('Pattern' -in $rules -and 'Choices' -in $rules) { return "The parameter $name can have a Pattern or Choices, not both." }
+        if ('Choices' -in $rules) { if (!@($Option.Choices | Where-Object { "$_" })) { return "Choices of the parameter $name must list at least one text." } }
+        elseif (!"$($Option.Pattern)" -or !"$($Option.Hint)".Trim()) { return "The parameter $name needs both a Pattern and a Hint. The Hint tells the tech what to type." }
+        if ('Pattern' -in $rules) {
+            try { [void][regex]::new($Option.Pattern); [void][regex]::new("\A(?:$($Option.Pattern))\z") }
+            catch { return "The Pattern of the parameter $name is not a valid regular expression." }
+        }
+        # An older core would run the module without this check, and say nothing.
+        if (($MinimumCoreVersion -as [version]) -lt [version]'0.5.0') { return "The parameter $name has a Pattern or Choices, so MinimumCoreVersion must be 0.5.0 or later." }
+    }
+    # An empty Default is always allowed. If the rule refuses it, the tech must fill it in.
+    if ("$($Option.Default)" -and (Test-OptionValue -Option $Option -Value "$($Option.Default)")) { return "The Default of the parameter $name is not a text that the tech is allowed to type." }
+}
+
 function Test-ModuleConfig {
     # Returns the first problem found, or nothing when the config is valid.
     param([hashtable]$Config, [string]$ModulePath)
@@ -174,6 +213,8 @@ function Test-ModuleConfig {
     foreach ($parameter in $Config.Parameters) {
         if ("$($parameter.Name)" -notmatch '^[A-Za-z]\w*$' -or !$parameter.Label -or $parameter.Type -cnotin 'Switch', 'Text') { return 'Each parameter needs a Name, a Label and a Type of Switch or Text.' }
         if ($parameter.Name -in 'Tenant', 'LogPath', 'ReportPath', 'WhatIf', 'Confirm') { return "The parameter name $($parameter.Name) is used by Flight Deck." }
+        $problem = Test-OptionRule -Option $parameter -MinimumCoreVersion "$($Config.MinimumCoreVersion)"
+        if ($problem) { return $problem }
     }
     foreach ($folder in 'reports', 'logs') {
         if (Test-Path (Join-Path $ModulePath $folder)) { return "A module cannot have a $folder folder." }

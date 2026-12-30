@@ -51,6 +51,46 @@ function Get-RequiredModuleChoice {
     @{ Label = 'I will add later'; Value = @() }
 }
 
+function Get-TextRuleChoice {
+    # What a tech can type in a text option. The rules for the config are made here, so that nobody has to write a pattern.
+    @{ Label = 'Not sure. My agent suggests a rule, and I approve it in the plan'; Value = 'Later' }
+    @{ Label = 'One of a list of texts, such as All, Enabled or Disabled'; Value = 'List' }
+    @{ Label = 'A sign-in name or email address, such as alex@contoso.com'; Value = 'SignInName' }
+    @{ Label = 'A whole number'; Value = 'Number' }
+}
+
+function ConvertTo-TextRule {
+    # The Choices, or the Pattern and Hint, for one of the answers above. Later gives nothing, and adds a line to the ToDo list.
+    param([Parameter(Mandatory)][ValidateSet('Later', 'List', 'SignInName', 'Number')][string]$Kind, [AllowEmptyString()][string]$List, [switch]$CanBeEmpty)
+    if ($Kind -eq 'Later') { return @{} }
+    if ($Kind -eq 'List') {
+        $texts = @($List -split ',' | ForEach-Object Trim | Where-Object { $_ } | Select-Object -Unique)
+        return @{ Choices = @($texts) + @($CanBeEmpty ? '' : @()) }
+    }
+    $pattern, $hint = switch ($Kind) {
+        'SignInName' { "[\w'.!#^~+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", 'Type a full sign-in name, such as alex@contoso.com.' }
+        'Number' { '[0-9]{1,9}', 'Type a whole number, such as 90.' }
+    }
+    if ($CanBeEmpty) { return @{ Pattern = "($pattern)?"; Hint = "$hint Or leave it empty." } }
+    @{ Pattern = $pattern; Hint = $hint }
+}
+
+function Test-ChoiceList {
+    # The list that a person types for the question above, with a comma between the texts.
+    param([AllowEmptyString()][string]$Text)
+    if (!($Text -split ',' | Where-Object { $_.Trim() })) { return 'Type at least one text.' }
+    Test-AnswerText $Text
+}
+
+function Get-TextRuleSummary {
+    # What the option accepts, in one phrase for the agent's guide.
+    param([Parameter(Mandatory)][hashtable]$Option)
+    if ($Option.Type -ne 'Text') { return 'tick box' }
+    if ($Option.Choices) { return "text, one of: $(($Option.Choices | ForEach-Object { $_ ? $_ : 'empty' }) -join ', ')" }
+    if ($Option.Pattern) { return "text. $($Option.Hint)" }
+    'text. No rule yet. See the ToDo list in `config.psd1`'
+}
+
 function Get-ModuleToDo {
     # What is still open in the config. Flight Deck refuses to treat the module as finished while this list has entries.
     param([Parameter(Mandatory)][hashtable]$Answer)
@@ -60,6 +100,7 @@ function Get-ModuleToDo {
         if ($Answer.UpdatePermissions) { 'Check the starter update permissions. Keep only what the module needs, and add what is missing.' }
         else { 'Find the update permissions that the module needs, and add them to UpdatePermissions.' }
     }
+    foreach ($option in $Answer.Parameters | Where-Object { $_.Type -eq 'Text' -and !$_.Pattern -and !$_.Choices }) { "Add Choices, or a Pattern and a Hint, to the option $($option.Name). They say what the tech can type." }
     if (!$Answer.RequiredModules) { 'Add the PowerShell modules that the module needs to RequiredModules. Leave it empty if it needs none.' }
 }
 
@@ -92,7 +133,8 @@ function ConvertTo-ConfigText {
     $required = @($Answer.RequiredModules | Where-Object { $_ } | ForEach-Object { "        @{ Name = $(ConvertTo-PowerShellText $_.Name); Version = $(ConvertTo-PowerShellText $_.Version) }" })
     $options = @($Answer.Parameters | Where-Object { $_ } | ForEach-Object {
             $default = $_.Type -eq 'Switch' ? ($_.Default ? '$true' : '$false') : (ConvertTo-PowerShellText $_.Default)
-            "        @{ Name = $(ConvertTo-PowerShellText $_.Name); Label = $(ConvertTo-PowerShellText $_.Label); Type = $(ConvertTo-PowerShellText $_.Type); Default = $default }"
+            $rule = $_.Choices ? "; Choices = $(& $list $_.Choices)" : ($_.Pattern ? "; Pattern = $(ConvertTo-PowerShellText $_.Pattern); Hint = $(ConvertTo-PowerShellText $_.Hint)" : '')
+            "        @{ Name = $(ConvertTo-PowerShellText $_.Name); Label = $(ConvertTo-PowerShellText $_.Label); Type = $(ConvertTo-PowerShellText $_.Type); Default = $default$rule }"
         })
     @(
         '@{'
@@ -109,8 +151,9 @@ function ConvertTo-ConfigText {
         "    Mode              = $(ConvertTo-PowerShellText $Answer.Mode)"
         "    ReadPermissions   = $(& $list $Answer.ReadPermissions)"
         "    UpdatePermissions = $(& $list $Answer.UpdatePermissions)"
-        # Older versions of core do not have the approved list of changes.
-        if ($Answer.Mode -eq 'Update') { "    MinimumCoreVersion = '0.4.0'" }
+        # Older versions of core do not check the text of an option, or do not have the approved list of changes.
+        if ($Answer.Parameters | Where-Object { $_.Type -eq 'Text' }) { "    MinimumCoreVersion = '0.5.0'" }
+        elseif ($Answer.Mode -eq 'Update') { "    MinimumCoreVersion = '0.4.0'" }
         if ($required) { '    RequiredModules   = @('; $required; '    )' } else { '    RequiredModules   = @()' }
         if ($options) { '    Parameters        = @('; $options; '    )' } else { '    Parameters        = @()' }
         '}'
@@ -164,7 +207,7 @@ function New-FlightDeckModule {
         ReadPermissions   = & $bullets @($Answer.ReadPermissions | Where-Object { $_ }) 'Not added yet.'
         UpdatePermissions = & $bullets @($Answer.UpdatePermissions | Where-Object { $_ }) ($isUpdate ? 'Not added yet.' : 'None.')
         RequiredModules   = & $bullets @($Answer.RequiredModules | Where-Object { $_ } | ForEach-Object { "$($_.Name) $($_.Version) or later" }) 'Not added yet.'
-        Options           = & $bullets @($options | ForEach-Object { "$($_.Label) (``$($_.Name)``)" }) 'None.'
+        Options           = & $bullets @($options | ForEach-Object { "$($_.Label) (``$($_.Name)``): $(Get-TextRuleSummary $_)" }) 'None.'
         Limits            = & $bullets @(Get-ConnectionWarning -Answer $Answer) 'None.'
         Parameters        = -join ($options | ForEach-Object { ",`n    [$($_.Type -eq 'Switch' ? 'switch' : 'string')]`$$($_.Name)" })
     }
