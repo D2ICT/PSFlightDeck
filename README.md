@@ -35,6 +35,20 @@ The design takes account of common safe-scripting practice: no `Invoke-Expressio
 
 For guidance on securing PowerShell itself, see the Australian Cyber Security Centre's [Securing PowerShell in the enterprise](https://www.cyber.gov.au/publication/securing-powershell-in-the-enterprise). Flight Deck's scripts are **not digitally signed**, so it does not meet a policy that allows only signed scripts. Signing will be added in the future as the product matures.
 
+GitHub also checks the code after every push and in every pull request:
+
+- **Code scan.** PSScriptAnalyzer looks for errors and forbidden commands. Injection Hunter looks for places where typed text could run as code.
+- **Module tests.** The tests of every module run.
+- **Secret scan.** gitleaks looks for passwords, keys and tokens in every commit.
+
+These checks warn. They do not block a push, so a red check means that the code needs attention before you use it. The results are on the [Actions page](https://github.com/D2ICT/PSFlightDeck/actions).
+
+If a check is red, open it and read the last lines:
+
+- **Code scan:** they name the file, the line and the problem. Rewrite the code so that the scan no longer reports it. If Injection Hunter reports safe code that you cannot rewrite, explain why it is safe. Only the maintainer adds it to the [accepted list](.github/scan/accepted.psd1).
+- **Module tests:** correct the module, not the test, unless the test itself is wrong.
+- **Secret scan:** replace the password, key or token immediately. Deleting it from the file is not enough, because it stays in the Git history.
+
 ## Easy to update
 
 Flight Deck checks GitHub for new modules and newer versions when it starts.
